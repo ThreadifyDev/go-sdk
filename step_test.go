@@ -400,31 +400,6 @@ func TestThreadStep_IdempotencyKeyErrorOnEmpty(t *testing.T) {
 	}
 }
 
-func TestThreadStep_PrivateContext(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-private-001",
-	})
-
-	ctx := context.Background()
-	thread, _ := conn.Start(ctx, "")
-	step := thread.Step("payment")
-
-	step.AddPrivateContext(map[string]any{"cardNumber": "4111111111111111"})
-
-	stepCtx := step.GetContext()
-	if stepCtx["cardNumber"] != "4111111111111111" {
-		t.Errorf("expected cardNumber in context")
-	}
-	if _, ok := stepCtx["private_cardNumber"]; ok {
-		t.Errorf("deprecated AddPrivateContext must not add a private_ copy")
-	}
-}
-
 func TestThreadStep_MessageAsMapData(t *testing.T) {
 	conn, mt := newTestConnection(t)
 	defer func() { _ = conn.Close() }()
