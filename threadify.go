@@ -9,23 +9,9 @@ import (
 
 type Option func(*ConnectOptions)
 
-func WithEngineURL(url string) Option { return func(o *ConnectOptions) { o.EngineURL = url } }
-
 func WithServiceName(name string) Option {
 	return func(o *ConnectOptions) {
 		o.ServiceName = name
-	}
-}
-
-func WithWSURL(url string) Option {
-	return func(o *ConnectOptions) {
-		o.WSURL = url
-	}
-}
-
-func WithGraphQLURL(url string) Option {
-	return func(o *ConnectOptions) {
-		o.GraphQLURL = url
 	}
 }
 
@@ -70,7 +56,10 @@ func WithDialer(d Dialer) Option {
 	}
 }
 
-func Connect(ctx context.Context, apiKey string, opts ...Option) (*Connection, error) {
+// Connect opens a connection to your Threadify Engine. engineURL is the
+// Engine's base URL, such as https://threadify.example.com; the SDK derives
+// its WebSocket and GraphQL paths, keeping any reverse-proxy prefix.
+func Connect(ctx context.Context, engineURL, apiKey string, opts ...Option) (*Connection, error) {
 	if err := validateContext(ctx); err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
@@ -78,7 +67,7 @@ func Connect(ctx context.Context, apiKey string, opts ...Option) (*Connection, e
 		return nil, err
 	}
 
-	o, err := resolveConnectOptions(opts)
+	o, err := resolveConnectOptions(engineURL, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +75,7 @@ func Connect(ctx context.Context, apiKey string, opts ...Option) (*Connection, e
 	dialCtx, cancel := context.WithTimeout(ctx, o.ConnectTimeout)
 	defer cancel()
 
-	transport, err := o.Dialer.Dial(dialCtx, o.WSURL)
+	transport, err := o.Dialer.Dial(dialCtx, o.wsURL)
 	if err != nil {
 		return nil, fmt.Errorf("dial: %w", err)
 	}
@@ -147,11 +136,9 @@ func Create(config *Config) *Factory {
 
 // Config holds static configuration for the Connection Factory.
 type Config struct {
-	EngineURL      string
+	EngineURL      string // required: your Engine's base URL, e.g. https://threadify.example.com
 	APIKey         string
 	ServiceName    string
-	WSURL          string
-	GraphQLURL     string
 	Debug          bool
 	RequestTimeout time.Duration
 }
@@ -162,24 +149,15 @@ type Factory struct {
 }
 
 func (f *Factory) Connect(ctx context.Context) (*Connection, error) {
-	return Connect(ctx, f.config.APIKey, f.connectOptions()...)
+	return Connect(ctx, f.config.EngineURL, f.config.APIKey, f.connectOptions()...)
 }
 
 func (f *Factory) connectOptions() []Option {
 	opts := []Option{
 		WithDebug(f.config.Debug),
 	}
-	if f.config.EngineURL != "" {
-		opts = append(opts, WithEngineURL(f.config.EngineURL))
-	}
 	if f.config.ServiceName != "" {
 		opts = append(opts, WithServiceName(f.config.ServiceName))
-	}
-	if f.config.WSURL != "" {
-		opts = append(opts, WithWSURL(f.config.WSURL))
-	}
-	if f.config.GraphQLURL != "" {
-		opts = append(opts, WithGraphQLURL(f.config.GraphQLURL))
 	}
 	if f.config.RequestTimeout != 0 {
 		opts = append(opts, WithRequestTimeout(f.config.RequestTimeout))
@@ -187,22 +165,17 @@ func (f *Factory) connectOptions() []Option {
 	return opts
 }
 
-func resolveConnectOptions(opts []Option) (ConnectOptions, error) {
+func resolveConnectOptions(engineURL string, opts []Option) (ConnectOptions, error) {
 	o := ConnectOptions{}
 	for _, opt := range opts {
 		opt(&o)
 	}
 
-	if o.EngineURL != "" {
-		if o.WSURL != "" || o.GraphQLURL != "" {
-			return ConnectOptions{}, fmt.Errorf("use EngineURL without separate transport URLs")
-		}
-		ws, gql, err := engineEndpoints(o.EngineURL)
-		if err != nil {
-			return ConnectOptions{}, err
-		}
-		o.WSURL, o.GraphQLURL = ws, gql
+	ws, gql, err := engineEndpoints(engineURL)
+	if err != nil {
+		return ConnectOptions{}, err
 	}
+	o.wsURL, o.graphqlURL = ws, gql
 	o = o.withDefaults()
 	if err := o.validate(); err != nil {
 		return ConnectOptions{}, err

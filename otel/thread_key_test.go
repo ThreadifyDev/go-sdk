@@ -65,7 +65,7 @@ func (m *exporterTransport) Dial(context.Context, string) (threadify.Transport, 
 func exporterTestConnection(t *testing.T, contract, fail string) (*threadify.Connection, *exporterTransport) {
 	t.Helper()
 	mt := &exporterTransport{replies: make(chan map[string]any, 100), contract: contract, failAction: fail}
-	conn, err := threadify.Connect(context.Background(), "test-key", threadify.WithDialer(mt))
+	conn, err := threadify.Connect(context.Background(), "https://engine.test", "test-key", threadify.WithDialer(mt))
 	if err != nil {
 		t.Fatal(err)
 	}

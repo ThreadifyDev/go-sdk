@@ -61,7 +61,7 @@ func newConnection(transport Transport, apiKey, serviceName string, opts *Connec
 		transport:      transport,
 		apiKey:         apiKey,
 		serviceName:    serviceName,
-		graphqlURL:     opts.GraphQLURL,
+		graphqlURL:     opts.graphqlURL,
 		debug:          opts.Debug,
 		logger:         opts.Logger,
 		maxInFlight:    opts.MaxInFlight,

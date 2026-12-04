@@ -10,9 +10,12 @@ import (
 
 func engineEndpoints(base string) (wsURL, graphqlURL string, err error) {
 	base = strings.TrimSpace(base)
+	if base == "" {
+		return "", "", fmt.Errorf("engineURL is required: pass your Threadify Engine URL, e.g. https://threadify.example.com")
+	}
 	u, err := url.Parse(base)
 	if err != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" || u.User != nil || strings.ContainsAny(base, "?#") || strings.IndexFunc(base, unicode.IsSpace) >= 0 {
-		return "", "", fmt.Errorf("EngineURL must be an absolute HTTP(S) URL without credentials, query, or fragment")
+		return "", "", fmt.Errorf("engineURL must be an absolute HTTP(S) URL without credentials, query, or fragment")
 	}
 	path := strings.TrimRight(u.Path, "/")
 	rawPath := strings.TrimRight(u.EscapedPath(), "/")

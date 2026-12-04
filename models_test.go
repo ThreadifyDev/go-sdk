@@ -5,44 +5,6 @@ import (
 	"time"
 )
 
-func TestDeriveGraphQLURL(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{
-			name:     "wss to https",
-			input:    "wss://eng.threadify.dev/threads",
-			expected: "https://eng.threadify.dev/graphql",
-		},
-		{
-			name:     "ws to http",
-			input:    "ws://localhost:8081/threads",
-			expected: "http://localhost:8081/graphql",
-		},
-		{
-			name:     "no replacement needed",
-			input:    "http://example.com/api",
-			expected: "http://example.com/api",
-		},
-		{
-			name:     "empty string",
-			input:    "",
-			expected: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := deriveGraphQLURL(tt.input)
-			if got != tt.expected {
-				t.Errorf("deriveGraphQLURL(%q) = %q, want %q", tt.input, got, tt.expected)
-			}
-		})
-	}
-}
-
 func TestRequireNonEmpty(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -116,11 +78,8 @@ func TestConnectOptions_withDefaults(t *testing.T) {
 	opts := ConnectOptions{}
 	opts = opts.withDefaults()
 
-	if opts.WSURL != "wss://eng.threadify.dev/threads" {
-		t.Errorf("expected default WSURL to be wss://eng.threadify.dev/threads, got %q", opts.WSURL)
-	}
-	if opts.GraphQLURL != "https://eng.threadify.dev/graphql" {
-		t.Errorf("expected default GraphQLURL to be derived from default WSURL, got %q", opts.GraphQLURL)
+	if opts.wsURL != "" || opts.graphqlURL != "" {
+		t.Errorf("there is no default Engine; got wsURL %q, graphqlURL %q", opts.wsURL, opts.graphqlURL)
 	}
 	if opts.RequestTimeout != time.Second {
 		t.Errorf("expected default RequestTimeout to be 1s, got %v", opts.RequestTimeout)
@@ -129,7 +88,7 @@ func TestConnectOptions_withDefaults(t *testing.T) {
 
 func TestConnectOptions_Validate(t *testing.T) {
 	opts := (&ConnectOptions{
-		WSURL:       "wss://example.com",
+		wsURL:       "wss://example.com/threads",
 		MaxInFlight: 10,
 	}).withDefaults()
 	if err := opts.validate(); err != nil {
@@ -147,12 +106,12 @@ func TestConnectOptions_Validate(t *testing.T) {
 	}
 
 	opts.MaxInFlight = 10
-	opts.WSURL = ""
+	opts.wsURL = ""
 	if err := opts.validate(); err == nil {
-		t.Error("expected error for empty WSURL")
+		t.Error("expected error without an Engine URL")
 	}
 
-	opts.WSURL = "wss://example.com"
+	opts.wsURL = "wss://example.com/threads"
 	opts.RequestTimeout = -time.Second
 	if err := opts.validate(); err == nil {
 		t.Error("expected error for negative RequestTimeout")

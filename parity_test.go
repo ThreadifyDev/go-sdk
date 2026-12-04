@@ -43,16 +43,13 @@ func TestParityEngineURL(t *testing.T) {
 	}
 	mt := newMockTransport()
 	mt.enqueueResponse(map[string]any{"action": "connect", "status": "success"})
-	conn, err := Connect(context.Background(), "test", WithEngineURL("http://engine/proxy"), WithDialer(&mockDialer{transport: mt}))
+	conn, err := Connect(context.Background(), "http://engine/proxy", "test", WithDialer(&mockDialer{transport: mt}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
 	if conn.graphqlURL != "http://engine/proxy/graphql" {
 		t.Fatal(conn.graphqlURL)
-	}
-	if _, err = Connect(context.Background(), "test", WithEngineURL("http://engine"), WithWSURL("ws://other")); err == nil {
-		t.Fatal("accepted mixed URLs")
 	}
 }
 func TestParityReferenceMap(t *testing.T) {
@@ -262,7 +259,7 @@ func TestParityGrantCancel(t *testing.T) {
 func TestParityHTTPPolicyErrors(t *testing.T) {
 	for status, code := range map[int]string{429: "THREADIFY_ALLOWANCE_EXCEEDED", 503: "THREADIFY_LICENSE_UNAVAILABLE", 401: "THREADIFY_HTTP_ERROR"} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
-		_, err := Connect(context.Background(), "fixture-key", WithEngineURL(server.URL))
+		_, err := Connect(context.Background(), server.URL, "fixture-key")
 		var detail *RequestError
 		if !errors.As(err, &detail) || detail.Status != status || detail.Code != code {
 			t.Fatalf("%d: %v", status, err)

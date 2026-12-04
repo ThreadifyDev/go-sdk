@@ -17,7 +17,7 @@ func main() {
 	}
 }
 func connectAndResumeThread(ctx context.Context) (*threadify.Connection, *threadify.ThreadInstance, error) {
-	conn, err := threadify.Connect(ctx, os.Getenv("THREADIFY_API_KEY"), threadify.WithEngineURL(os.Getenv("THREADIFY_ENGINE_URL")), threadify.WithServiceName("go-fulfilment"), threadify.WithRequestTimeout(10*time.Second))
+	conn, err := threadify.Connect(ctx, os.Getenv("THREADIFY_ENGINE_URL"), os.Getenv("THREADIFY_API_KEY"), threadify.WithServiceName("go-fulfilment"), threadify.WithRequestTimeout(10*time.Second))
 	if err != nil {
 		return nil, nil, err
 	}

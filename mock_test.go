@@ -88,9 +88,8 @@ func newTestConnection(t interface {
 
 	ctx := context.Background()
 
-	conn, err := Connect(ctx, "test-api-key",
+	conn, err := Connect(ctx, "https://engine.test", "test-api-key",
 		WithServiceName("test-service"),
-		WithWSURL("wss://eng.threadify.dev/threads"),
 		WithDialer(&mockDialer{transport: mt}),
 	)
 	if err != nil {

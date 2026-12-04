@@ -26,7 +26,7 @@ import (
 
 func main() {
     ctx := context.Background()
-    conn, err := threadify.Connect(ctx, "your-api-key")
+    conn, err := threadify.Connect(ctx, "https://threadify.example.com", "your-api-key")
     if err != nil { log.Fatal(err) }
     defer conn.Close()
 
@@ -45,13 +45,18 @@ func main() {
 }
 ```
 
+The Engine URL is required: Threadify is self-hosted, so there is no default
+Engine. Use the URL from **Settings → Engine**. The SDK derives the WebSocket and
+GraphQL paths from it, keeping any reverse-proxy prefix. `Create(&Config{...})`
+needs `EngineURL` too.
+
 Ordinary SDK requests have a 1-second timeout by default, so callers can use
 `context.Background()` without creating a deadline for every operation. Caller
 cancellation and shorter deadlines still take precedence. Configure the SDK
 default when connecting if needed:
 
 ```go
-conn, err := threadify.Connect(ctx, "your-api-key",
+conn, err := threadify.Connect(ctx, "https://threadify.example.com", "your-api-key",
     threadify.WithRequestTimeout(15*time.Second),
 )
 ```
@@ -179,9 +184,10 @@ The SDK uses the Functional Option pattern for configuration.
 
 ### Connection Options
 
+`Connect(ctx, engineURL, apiKey, opts...)` takes the Engine URL (one HTTP(S) base,
+including any proxy prefix) and API key, then these options:
+
 -   `WithServiceName(string)`: Set the service name (default: "default").
--   `WithEngineURL(string)`: Set one HTTP(S) Engine base URL, retaining proxy prefixes.
--   `WithWSURL(string)`: Set an explicit WebSocket URL for split deployments.
 -   `WithDebug(bool)`: Enable debug logging.
 -   `WithConnectTimeout(time.Duration)`: Set the connection timeout.
 -   `WithMaxInFlight(int)`: Set the maximum number of concurrent requests.
@@ -259,7 +265,7 @@ import (
     threadifyotel "github.com/ThreadifyDev/go-sdk/otel"
 )
 
-conn, _ := threadify.Connect(ctx, "api-key")
+conn, _ := threadify.Connect(ctx, "https://threadify.example.com", "api-key")
 
 exporter := threadifyotel.NewSpanExporter(conn, threadifyotel.SpanExporterOptions{
     Refs:    []string{"rider.id"},
@@ -321,8 +327,7 @@ go test -v ./...
 ## Contract coordination (0.4)
 
 ```go
-conn, err := threadify.Connect(ctx, apiKey,
-    threadify.WithEngineURL("https://threadify.example.com"),
+conn, err := threadify.Connect(ctx, "https://threadify.example.com", apiKey,
     threadify.WithServiceName("payments"))
 if err != nil { return err }
 defer conn.Close()

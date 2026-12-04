@@ -41,7 +41,7 @@ func TestRecordedSpanTimestampsAndRefs(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	conn, err := threadify.Connect(context.Background(), "fixture-key", threadify.WithEngineURL(server.URL))
+	conn, err := threadify.Connect(context.Background(), server.URL, "fixture-key")
 	if err != nil {
 		t.Fatal(err)
 	}

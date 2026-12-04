@@ -15,11 +15,15 @@ func main() {
 	if apiKey == "" {
 		apiKey = "your-api-key"
 	}
+	engineURL := os.Getenv("THREADIFY_ENGINE_URL")
+	if engineURL == "" {
+		engineURL = "http://localhost:8081"
+	}
 
 	ctx := context.Background()
 
 	// 1. Connect
-	conn, err := threadify.Connect(ctx, apiKey)
+	conn, err := threadify.Connect(ctx, engineURL, apiKey)
 	if err != nil {
 		log.Fatalf("Failed to connect: %v", err)
 	}

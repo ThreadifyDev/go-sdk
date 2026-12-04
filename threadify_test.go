@@ -2,6 +2,7 @@ package threadify
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,9 +33,8 @@ func TestConnect_Success(t *testing.T) {
 
 func TestConnect_EmptyAPIKey(t *testing.T) {
 	ctx := context.Background()
-	_, err := Connect(ctx, "",
+	_, err := Connect(ctx, "https://example.com", "",
 		WithServiceName("service"),
-		WithWSURL("wss://example.com"),
 	)
 	if err == nil {
 		t.Error("expected error for empty API key")
@@ -45,9 +45,8 @@ func TestConnect_InvalidMaxInFlight(t *testing.T) {
 	mt := newMockTransport()
 	ctx := context.Background()
 
-	_, err := Connect(ctx, "key",
+	_, err := Connect(ctx, "https://example.com", "key",
 		WithServiceName("service"),
-		WithWSURL("wss://example.com"),
 		WithMaxInFlight(200),
 		WithDialer(&mockDialer{transport: mt}),
 	)
@@ -74,9 +73,8 @@ func TestConnect_ServerRejectsConnection(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	_, err := Connect(ctx, "bad-key",
+	_, err := Connect(ctx, "https://example.com", "bad-key",
 		WithServiceName("service"),
-		WithWSURL("wss://example.com"),
 		WithDialer(&mockDialer{transport: mt}),
 	)
 	if err == nil {
@@ -92,9 +90,8 @@ func TestConnect_Timeout(t *testing.T) {
 	// Don't enqueue any response — should timeout.
 
 	ctx := context.Background()
-	_, err := Connect(ctx, "key",
+	_, err := Connect(ctx, "https://example.com", "key",
 		WithServiceName("service"),
-		WithWSURL("wss://example.com"),
 		WithConnectTimeout(100*time.Millisecond),
 		WithDialer(&mockDialer{transport: mt}),
 	)
@@ -105,9 +102,9 @@ func TestConnect_Timeout(t *testing.T) {
 
 func TestCreate(t *testing.T) {
 	factory := Create(&Config{
+		EngineURL:   "https://example.com",
 		APIKey:      "test-key",
 		ServiceName: "my-service",
-		WSURL:       "wss://example.com/threads",
 	})
 
 	if factory == nil {
@@ -115,22 +112,17 @@ func TestCreate(t *testing.T) {
 	}
 }
 
-func TestFactoryConnectOptions_UsesDefaultWSURLWhenUnset(t *testing.T) {
-	factory := Create(&Config{
-		APIKey:      "test-key",
-		ServiceName: "my-service",
-	})
-
-	opts := (&ConnectOptions{}).withDefaults()
-	for _, opt := range factory.connectOptions() {
-		opt(&opts)
+func TestConnect_RequiresEngineURL(t *testing.T) {
+	ctx := context.Background()
+	for _, engineURL := range []string{"", "   ", "engine.test", "ws://engine.test", "https://user:pw@engine.test"} {
+		_, err := Connect(ctx, engineURL, "key", WithDialer(&mockDialer{transport: newMockTransport()}))
+		if err == nil || !strings.Contains(err.Error(), "engineURL") {
+			t.Errorf("Connect(%q) error = %v, want an engineURL error", engineURL, err)
+		}
 	}
-
-	if opts.WSURL != "wss://eng.threadify.dev/threads" {
-		t.Fatalf("expected default WSURL, got %q", opts.WSURL)
-	}
-	if opts.GraphQLURL != "https://eng.threadify.dev/graphql" {
-		t.Fatalf("expected default GraphQLURL, got %q", opts.GraphQLURL)
+	_, err := Create(&Config{APIKey: "key"}).Connect(ctx)
+	if err == nil || !strings.Contains(err.Error(), "engineURL is required") {
+		t.Errorf("factory without EngineURL: error = %v", err)
 	}
 }
 

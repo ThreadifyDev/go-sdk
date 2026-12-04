@@ -22,8 +22,12 @@ func main() {
 	if apiKey == "" {
 		apiKey = "your-api-key"
 	}
+	engineURL := os.Getenv("THREADIFY_ENGINE_URL")
+	if engineURL == "" {
+		engineURL = "http://localhost:8081"
+	}
 
-	conn, err := threadify.Connect(ctx, apiKey,
+	conn, err := threadify.Connect(ctx, engineURL, apiKey,
 		threadify.WithServiceName("delivery-service"),
 		threadify.WithDebug(true),
 	)

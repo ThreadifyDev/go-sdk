@@ -14,7 +14,6 @@ const (
 	minMaxInFlight          = 1
 	maxMaxInFlight          = 100
 	defaultProcessedMaxSize = 10_000
-	defaultWebSocketURL     = "wss://eng.threadify.dev/threads"
 )
 
 type StepStatus string
@@ -123,10 +122,9 @@ const (
 	StatusCompleted  = "completed"
 )
 
+// ConnectOptions holds connection settings. The Engine URL is not one of
+// them: it is a parameter of Connect.
 type ConnectOptions struct {
-	EngineURL      string
-	WSURL          string
-	GraphQLURL     string
 	Debug          bool
 	Logger         Logger
 	MaxInFlight    int
@@ -134,17 +132,15 @@ type ConnectOptions struct {
 	RequestTimeout time.Duration
 	Dialer         Dialer
 	ServiceName    string
+
+	// Derived from the Engine URL passed to Connect.
+	wsURL      string
+	graphqlURL string
 }
 
 func (o *ConnectOptions) withDefaults() ConnectOptions {
 	out := *o
 
-	if out.WSURL == "" {
-		out.WSURL = defaultWebSocketURL
-	}
-	if out.GraphQLURL == "" {
-		out.GraphQLURL = deriveGraphQLURL(out.WSURL)
-	}
 	if out.MaxInFlight == 0 {
 		out.MaxInFlight = defaultMaxInFlight
 	}
@@ -161,8 +157,8 @@ func (o *ConnectOptions) withDefaults() ConnectOptions {
 }
 
 func (o *ConnectOptions) validate() error {
-	if o.WSURL == "" {
-		return fmt.Errorf("WSURL is required (use WithWSURL option)")
+	if o.wsURL == "" {
+		return fmt.Errorf("engineURL is required")
 	}
 	if o.MaxInFlight < minMaxInFlight || o.MaxInFlight > maxMaxInFlight {
 		return fmt.Errorf("maxInFlight must be between %d and %d", minMaxInFlight, maxMaxInFlight)
@@ -344,12 +340,6 @@ type CompleteDataOptions struct {
 	StepName         string `json:"stepName,omitempty"`
 	IdempotencyKey   string `json:"idempotencyKey,omitempty"`
 	Status           string `json:"status,omitempty"`
-}
-
-func deriveGraphQLURL(wsURL string) string {
-	out := strings.Replace(wsURL, "ws://", "http://", 1)
-	out = strings.Replace(out, "wss://", "https://", 1)
-	return strings.Replace(out, "/threads", "/graphql", 1)
 }
 
 func requireNonEmpty(name, value string) error {
