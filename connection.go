@@ -402,6 +402,7 @@ func (c *Connection) Subscribe(ctx context.Context, event, stepName string, hand
 		stepName = "global"
 	}
 
+	event = normalizeEvent(event)
 	source, eventType := parseEvent(event)
 	eventTypes := buildEventTypes(source, eventType)
 	if err := c.sendSubscription(ctx, stepName, eventTypes); err != nil {
@@ -419,7 +420,7 @@ func (c *Connection) Subscribe(ctx context.Context, event, stepName string, hand
 }
 
 func (c *Connection) Unsubscribe(ctx context.Context, event, stepName string) error {
-	handlerKey := event + ":" + stepName
+	handlerKey := normalizeEvent(event) + ":" + stepName
 
 	hasHandlers := false
 	c.notificationHandlers.Range(func(key, _ any) bool {
@@ -664,6 +665,14 @@ func (c *Connection) GetThreadChain(ctx context.Context, rootID string, maxDepth
 		return nil, err
 	}
 	return dr.GetThreadChain(ctx, rootID, maxDepth)
+}
+
+// normalizeEvent accepts the rulebook spelling of thread events ("$thread.completed").
+func normalizeEvent(event string) string {
+	if strings.HasPrefix(event, "$thread.") {
+		return event[1:]
+	}
+	return event
 }
 
 func parseEvent(event string) (source, eventType string) {

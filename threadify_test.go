@@ -567,3 +567,35 @@ func TestConnection_HandleNotification_Deduplication(t *testing.T) {
 		t.Errorf("expected handler called 1 time, got %d", callCount)
 	}
 }
+
+func TestConnection_Subscribe_AcceptsRulebookThreadEventSpelling(t *testing.T) {
+	conn, _ := newTestConnection(t)
+	defer func() { _ = conn.Close() }()
+
+	ctx := context.Background()
+	called := 0
+	if err := conn.Subscribe(ctx, "$thread.completed", "", func(_ *Notification) { called++ }); err != nil {
+		t.Fatalf("Subscribe() error: %v", err)
+	}
+	if _, ok := conn.notificationHandlers.Load("thread.completed:global"); !ok {
+		t.Fatal(`"$thread.completed" should register as "thread.completed"`)
+	}
+
+	conn.handleNotification(map[string]any{
+		"notificationId":   "notif-thread-1",
+		"threadId":         "thread-123",
+		"stepName":         "global",
+		"source":           "thread",
+		"notificationType": "thread.completed",
+	}, "ack-token-thread")
+	if called != 1 {
+		t.Errorf("expected handler called once, got %d", called)
+	}
+
+	if err := conn.Unsubscribe(ctx, "$thread.completed", "global"); err != nil {
+		t.Fatalf("Unsubscribe() error: %v", err)
+	}
+	if _, ok := conn.notificationHandlers.Load("thread.completed:global"); ok {
+		t.Error(`Unsubscribe("$thread.completed") should remove the handler`)
+	}
+}
