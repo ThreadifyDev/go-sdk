@@ -2,9 +2,25 @@
 
 ## Unreleased
 
-### Deprecated
+## [0.4.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.3.0...v0.4.0) (2026-12-04)
 
-* `ThreadStep.AddPrivateContext`: Threadify has no private context. It now behaves exactly like `AddContext` and no longer adds a duplicate `private_<key>` field.
+### Breaking changes
+
+* The Engine URL is now a required parameter: `Connect(ctx, engineURL, apiKey, opts...)`, and `Config.EngineURL` is required for `Create`. There is no default hosted Engine any more; the SDK derives the WebSocket and GraphQL paths from the URL.
+* Remove `WithEngineURL`, `WithWSURL` and `WithGraphQLURL`, the `EngineURL`, `WSURL` and `GraphQLURL` fields of `ConnectOptions`, and `Config.WSURL` / `Config.GraphQLURL`.
+* `ThreadInstance.WaitFor` now asks the Engine for permission to run a step and returns a `*PermissionGrant`. The previous behaviour, waiting for a notification, is `WaitForNotification`.
+* Remove `ThreadStep.AddPrivateContext`. Threadify has no private context; use `AddContext`.
+
+### Added
+
+* Decision helpers on threads: `Can`, `Should` and `Next` return typed `CanDecision`, `ShouldDecision` and `NextDecision` results.
+* `Connection.Thread(ctx, threadKey, ...)` creates or resumes a thread by your own key.
+* The OpenTelemetry exporter correlates spans to threads by workflow reference and `threadify.thread_key`.
+* `Subscribe` and `Unsubscribe` accept the rulebook spelling of thread events: `$thread.completed`, `$thread.cancelled` and `$thread.*` work the same as `thread.completed`, `thread.cancelled` and `thread.*`.
+
+### Changed
+
+* Values are no longer sent twice as `private_<key>` fields.
 
 ## [0.3.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.2.1...v0.3.0) (2026-07-18)
 
