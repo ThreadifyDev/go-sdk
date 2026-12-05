@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -54,6 +55,9 @@ type Connection struct {
 
 	heartbeatStop chan struct{}
 	heartbeatOnce sync.Once
+
+	// inFlight counts operations awaiting an Engine reply; Close drains them.
+	inFlight atomic.Int64
 }
 
 func newConnection(transport Transport, apiKey, serviceName string, opts *ConnectOptions) *Connection {
@@ -189,6 +193,8 @@ func (c *Connection) request(ctx context.Context, msg map[string]any, match func
 	}
 	defer cancel()
 
+	done := c.beginRequest()
+	defer done()
 	if err := c.sendWithContext(requestCtx, msg); err != nil {
 		return nil, err
 	}
@@ -377,7 +383,16 @@ func (c *Connection) Join(ctx context.Context, opts ...JoinOption) (*ThreadInsta
 	return thread, nil
 }
 
+// Close closes the connection. Requests already sent get up to
+// DefaultCloseTimeout to receive their replies first; use Shutdown to choose
+// the limit.
 func (c *Connection) Close() error {
+	ctx, cancel := context.WithTimeout(context.Background(), DefaultCloseTimeout)
+	defer cancel()
+	return c.Shutdown(ctx)
+}
+
+func (c *Connection) closeNow() error {
 	c.stopOnce.Do(func() {
 		close(c.stopCh)
 	})

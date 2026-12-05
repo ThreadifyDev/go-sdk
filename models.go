@@ -194,6 +194,7 @@ type StepResult struct {
 	Validation     *WaitResult `json:"validation,omitempty"`
 	StepName       string      `json:"stepName"`
 	ThreadID       string      `json:"threadId"`
+	ThreadKey      string      `json:"threadKey,omitempty"`
 	Status         string      `json:"status"`
 	IdempotencyKey string      `json:"idempotencyKey"`
 	Timestamp      string      `json:"timestamp"`

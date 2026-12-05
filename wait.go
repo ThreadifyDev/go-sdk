@@ -82,6 +82,8 @@ func (c *Connection) correlatedRequest(ctx context.Context, msg map[string]any, 
 		return nil, err
 	}
 	ch := make(chan map[string]any, 1)
+	done := c.beginRequest()
+	defer done()
 	c.pendingRequests.Store(id, ch)
 	defer c.pendingRequests.Delete(id)
 	envelope := make(map[string]any, len(msg)+1)
