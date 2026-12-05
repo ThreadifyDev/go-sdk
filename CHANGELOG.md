@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.5.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.4.0...v0.5.0) (2026-12-05)
+
 ### Added
 
 * `Connection.Record(ctx, threadKey, stepName, RecordOptions{...})` creates or resumes the thread and records the step in one message. Use it when nothing else needs the thread handle: a process that closes or exits mid-report can no longer leave a thread with no step. `RecordOptions` holds `Status`, `Context`, `Message`, `IdempotencyKey`, `ServiceName`, `Thread` (`RecordThreadOptions`: `Label`, `Contract`, `Role`, `Refs`, `Tags`), `WaitFor` and `Timeout`. Needs an Engine that accepts `threadKey` on `recordThreadEvent`; older Engines return `CodeUnsupportedEngine`.
