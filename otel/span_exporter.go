@@ -13,15 +13,26 @@ import (
 	threadify "github.com/ThreadifyDev/go-sdk"
 )
 
+type cachedThreadEntry struct {
+	thread *threadify.ThreadInstance
+}
+
+type cachedRefEntry struct {
+	ref string
+}
+
 // SpanExporter translates OpenTelemetry spans into Threadify threads and steps.
 type SpanExporter struct {
-	conn    *threadify.Connection
-	options SpanExporterOptions
+	conn     *threadify.Connection
+	options  SpanExporterOptions
+	cacheTTL time.Duration
 
-	startMu         sync.Mutex
-	mu              sync.Mutex
-	traceThreadMap  map[string]*threadify.ThreadInstance
-	traceReferences map[string]string
+	startMu              sync.Mutex
+	mu                   sync.Mutex
+	nextGen              uint64
+	traceThreadMap       map[string]*cachedThreadEntry
+	traceReferences      map[string]*cachedRefEntry
+	explicitTargetTraces map[string]uint64
 }
 
 type SpanExporterOptions struct {
@@ -41,10 +52,12 @@ func NewSpanExporter(conn *threadify.Connection, opts SpanExporterOptions) *Span
 		opts.Filters = []string{}
 	}
 	return &SpanExporter{
-		conn:            conn,
-		options:         opts,
-		traceThreadMap:  make(map[string]*threadify.ThreadInstance),
-		traceReferences: make(map[string]string),
+		conn:                 conn,
+		options:              opts,
+		cacheTTL:             10 * time.Minute,
+		traceThreadMap:       make(map[string]*cachedThreadEntry),
+		traceReferences:      make(map[string]*cachedRefEntry),
+		explicitTargetTraces: make(map[string]uint64),
 	}
 }
 
@@ -77,7 +90,9 @@ func (e *SpanExporter) Shutdown(ctx context.Context) error {
 }
 
 func (e *SpanExporter) processSpan(ctx context.Context, span sdktrace.ReadOnlySpan, completions map[string]func() error) error {
-	thread, err := e.resolveThread(ctx, span)
+	traceID := span.SpanContext().TraceID().String()
+	mergedAttrs := mergedSpanAttributes(span)
+	thread, err := e.resolveThread(ctx, span, mergedAttrs)
 	if err != nil {
 		return err
 	}
@@ -87,30 +102,31 @@ func (e *SpanExporter) processSpan(ctx context.Context, span sdktrace.ReadOnlySp
 		stepName = span.Name()
 	}
 
-	step := thread.Step(stepName).IdempotencyKey("otel:" + span.SpanContext().TraceID().String() + ":" + span.SpanContext().SpanID().String())
+	step := thread.Step(stepName).IdempotencyKey("otel:" + traceID + ":" + span.SpanContext().SpanID().String())
 
 	contextData := make(map[string]any)
-	refs := map[string]string{"otel_trace_id": span.SpanContext().TraceID().String(), "otel_span_id": span.SpanContext().SpanID().String()}
+	refs := map[string]string{"otel_trace_id": traceID, "otel_span_id": span.SpanContext().SpanID().String()}
 
-	threadKey, err := e.threadKey(span)
+	threadKey, err := e.threadKeyFromAttrs(traceID, mergedAttrs)
 	if err != nil {
 		return err
 	}
 	if threadKey != "" {
 		delete(refs, "otel_trace_id")
 	}
-	contextData["otel.trace_id"] = span.SpanContext().TraceID().String()
+	contextData["otel.trace_id"] = traceID
 	contextData["otel.span_id"] = span.SpanContext().SpanID().String()
 	refKeys := refKeySet(e.options.Refs)
 	skipKeys := map[string]bool{
-		"threadify.thread_key": true,
-		"threadify.thread_id":  true,
-		"threadify.contract":   true,
-		"threadify.label":      true,
-		"threadify.step_name":  true,
-		"threadify.role":       true,
-		"threadify.service":    true,
-		"threadify.tags":       true,
+		"threadify.thread_key":   true,
+		"threadify.thread_token": true,
+		"threadify.thread_id":    true,
+		"threadify.contract":     true,
+		"threadify.label":        true,
+		"threadify.step_name":    true,
+		"threadify.role":         true,
+		"threadify.service":      true,
+		"threadify.tags":         true,
 	}
 
 	for _, attr := range span.Attributes() {
@@ -183,8 +199,14 @@ func (e *SpanExporter) processSpan(ctx context.Context, span sdktrace.ReadOnlySp
 		return resultErr
 	}
 	parentSpanID := span.Parent().SpanID()
-	if thread.ContractName == "" && thread.ContractID == "" && attrString(mergedSpanAttributes(span), "threadify.thread_id") == "" &&
+	explicitTarget := trimmedAttrString(mergedAttrs, "threadify.thread_token") != "" ||
+		trimmedAttrString(mergedAttrs, "threadify.thread_id") != "" ||
+		e.isExplicitTargetTrace(traceID)
+	if thread.ContractName == "" && thread.ContractID == "" && !explicitTarget &&
 		((!parentSpanID.IsValid() && threadKey == "") || (threadKey != "" && attrBool(span.Attributes(), "threadify.run.complete"))) {
+		e.mu.Lock()
+		cachedEntry := e.traceThreadMap[traceID]
+		e.mu.Unlock()
 		completions[thread.ThreadID] = func() error {
 			if targetStatus == "success" {
 				_, resultErr = thread.Complete(ctx, "Root span completed successfully")
@@ -193,7 +215,9 @@ func (e *SpanExporter) processSpan(ctx context.Context, span sdktrace.ReadOnlySp
 			}
 			if resultErr == nil {
 				e.mu.Lock()
-				delete(e.traceThreadMap, span.SpanContext().TraceID().String())
+				if e.traceThreadMap[traceID] == cachedEntry {
+					delete(e.traceThreadMap, traceID)
+				}
 				e.mu.Unlock()
 			}
 			return resultErr
@@ -203,16 +227,37 @@ func (e *SpanExporter) processSpan(ctx context.Context, span sdktrace.ReadOnlySp
 	return resultErr
 }
 
-func (e *SpanExporter) resolveThread(ctx context.Context, span sdktrace.ReadOnlySpan) (*threadify.ThreadInstance, error) {
+func (e *SpanExporter) resolveThread(ctx context.Context, span sdktrace.ReadOnlySpan, attrs []attribute.KeyValue) (*threadify.ThreadInstance, error) {
 	e.startMu.Lock()
 	defer e.startMu.Unlock()
 	traceID := span.SpanContext().TraceID().String()
-	threadKey, err := e.threadKey(span)
+	threadToken := trimmedAttrString(attrs, "threadify.thread_token")
+	explicitThreadID := trimmedAttrString(attrs, "threadify.thread_id")
+
+	if threadToken != "" {
+		if thread, ok := e.getCachedThread(traceID); ok {
+			if explicitThreadID != "" && thread.ThreadID != explicitThreadID {
+				return nil, fmt.Errorf("threadify.thread_token conflicts with threadify.thread_id")
+			}
+			e.markExplicitTargetTrace(traceID)
+			return thread, nil
+		}
+		thread, err := e.conn.Join(ctx, threadify.WithJoinToken(threadToken))
+		if err != nil {
+			return nil, err
+		}
+		if explicitThreadID != "" && thread.ThreadID != explicitThreadID {
+			return nil, fmt.Errorf("threadify.thread_token conflicts with threadify.thread_id")
+		}
+		e.cacheThread(traceID, thread, true)
+		return thread, nil
+	}
+
+	threadKey, err := e.threadKeyFromAttrs(traceID, attrs)
 	if err != nil {
 		return nil, err
 	}
 	if threadKey != "" {
-		attrs := mergedSpanAttributes(span)
 		label := attrString(attrs, "threadify.label")
 		if label == "" {
 			label = span.Name()
@@ -229,25 +274,26 @@ func (e *SpanExporter) resolveThread(ctx context.Context, span sdktrace.ReadOnly
 		return thread, err
 	}
 
-	e.mu.Lock()
-	thread, ok := e.traceThreadMap[traceID]
-	e.mu.Unlock()
-
-	if ok {
+	if thread, ok := e.getCachedThread(traceID); ok {
+		if explicitThreadID != "" && thread.ThreadID != "" && thread.ThreadID != explicitThreadID {
+			return nil, fmt.Errorf("threadify.thread_id conflicts with the thread already bound to this trace")
+		}
+		if explicitThreadID != "" {
+			e.markExplicitTargetTrace(traceID)
+		}
 		return thread, nil
 	}
 
-	existingThreadID := attrString(mergedSpanAttributes(span), "threadify.thread_id")
-	if existingThreadID != "" {
+	if explicitThreadID != "" {
 		role := attrString(span.Attributes(), "threadify.role")
 		if role == "" {
 			role = "participant"
 		}
-		thread, err := e.conn.Join(ctx, threadify.WithJoinThreadID(existingThreadID), threadify.WithJoinRole(role))
+		thread, err := e.conn.Join(ctx, threadify.WithJoinThreadID(explicitThreadID), threadify.WithJoinRole(role))
 		if err != nil {
 			return nil, err
 		}
-		e.cacheThread(traceID, thread)
+		e.cacheThread(traceID, thread, true)
 		return thread, nil
 	}
 
@@ -274,7 +320,7 @@ func (e *SpanExporter) resolveThread(ctx context.Context, span sdktrace.ReadOnly
 
 	// Trace-only fallback intentionally uses startThread: the Engine maintains its
 	// trace-ID correlation namespace separately from application threadKey values.
-	thread, err = e.conn.Start(ctx, label, opts...)
+	thread, err := e.conn.Start(ctx, label, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -282,18 +328,71 @@ func (e *SpanExporter) resolveThread(ctx context.Context, span sdktrace.ReadOnly
 	if thread.ThreadKey != "" {
 		e.rememberReference(traceID, thread.ThreadKey)
 	}
-	e.cacheThread(traceID, thread)
+	e.cacheThread(traceID, thread, false)
 	return thread, nil
 }
 
-func (e *SpanExporter) cacheThread(traceID string, thread *threadify.ThreadInstance) {
+func (e *SpanExporter) ttlLocked() time.Duration {
+	if e.cacheTTL <= 0 {
+		return 10 * time.Minute
+	}
+	return e.cacheTTL
+}
+
+func (e *SpanExporter) getCachedThread(traceID string) (*threadify.ThreadInstance, bool) {
 	e.mu.Lock()
-	e.traceThreadMap[traceID] = thread
+	defer e.mu.Unlock()
+	if entry, ok := e.traceThreadMap[traceID]; ok {
+		return entry.thread, true
+	}
+	return nil, false
+}
+
+func (e *SpanExporter) isExplicitTargetTrace(traceID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := e.explicitTargetTraces[traceID]
+	return ok
+}
+
+func (e *SpanExporter) markExplicitTargetTrace(traceID string) {
+	e.mu.Lock()
+	e.nextGen++
+	gen := e.nextGen
+	e.explicitTargetTraces[traceID] = gen
+	ttl := e.ttlLocked()
 	e.mu.Unlock()
 
-	time.AfterFunc(10*time.Minute, func() {
+	time.AfterFunc(ttl, func() {
 		e.mu.Lock()
-		delete(e.traceThreadMap, traceID)
+		if e.explicitTargetTraces[traceID] == gen {
+			delete(e.explicitTargetTraces, traceID)
+		}
+		e.mu.Unlock()
+	})
+}
+
+func (e *SpanExporter) cacheThread(traceID string, thread *threadify.ThreadInstance, explicit bool) {
+	entry := &cachedThreadEntry{thread: thread}
+	var gen uint64
+	e.mu.Lock()
+	e.traceThreadMap[traceID] = entry
+	if explicit {
+		e.nextGen++
+		gen = e.nextGen
+		e.explicitTargetTraces[traceID] = gen
+	}
+	ttl := e.ttlLocked()
+	e.mu.Unlock()
+
+	time.AfterFunc(ttl, func() {
+		e.mu.Lock()
+		if e.traceThreadMap[traceID] == entry {
+			delete(e.traceThreadMap, traceID)
+		}
+		if gen != 0 && e.explicitTargetTraces[traceID] == gen {
+			delete(e.explicitTargetTraces, traceID)
+		}
 		e.mu.Unlock()
 	})
 }
@@ -313,6 +412,10 @@ func attrString(attrs []attribute.KeyValue, key string) string {
 		}
 	}
 	return ""
+}
+
+func trimmedAttrString(attrs []attribute.KeyValue, key string) string {
+	return strings.TrimSpace(attrString(attrs, key))
 }
 
 func attrStringSlice(attrs []attribute.KeyValue, key string) []string {
@@ -391,8 +494,13 @@ var _ sdktrace.SpanExporter = (*SpanExporter)(nil)
 
 // threadKey resolves caller-controlled identity without treating names as correlation.
 func (e *SpanExporter) threadKey(span sdktrace.ReadOnlySpan) (string, error) {
-	attrs := mergedSpanAttributes(span)
-	if attrString(attrs, "threadify.thread_id") != "" {
+	return e.threadKeyFromAttrs(span.SpanContext().TraceID().String(), mergedSpanAttributes(span))
+}
+
+func (e *SpanExporter) threadKeyFromAttrs(traceID string, attrs []attribute.KeyValue) (string, error) {
+	if trimmedAttrString(attrs, "threadify.thread_token") != "" ||
+		trimmedAttrString(attrs, "threadify.thread_id") != "" ||
+		e.isExplicitTargetTrace(traceID) {
 		return "", nil
 	}
 	set := attribute.NewSet(attrs...)
@@ -421,7 +529,10 @@ func (e *SpanExporter) threadKey(span sdktrace.ReadOnlySpan) (string, error) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.traceReferences[span.SpanContext().TraceID().String()], nil
+	if entry, ok := e.traceReferences[traceID]; ok {
+		return entry.ref, nil
+	}
+	return "", nil
 }
 
 func attrBool(attrs []attribute.KeyValue, key string) bool {
@@ -435,12 +546,22 @@ func attrBool(attrs []attribute.KeyValue, key string) bool {
 
 func (e *SpanExporter) rememberReference(traceID, ref string) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if _, ok := e.traceReferences[traceID]; ok {
+		e.mu.Unlock()
 		return
 	}
-	e.traceReferences[traceID] = ref
-	time.AfterFunc(10*time.Minute, func() { e.mu.Lock(); delete(e.traceReferences, traceID); e.mu.Unlock() })
+	entry := &cachedRefEntry{ref: ref}
+	e.traceReferences[traceID] = entry
+	ttl := e.ttlLocked()
+	e.mu.Unlock()
+
+	time.AfterFunc(ttl, func() {
+		e.mu.Lock()
+		if e.traceReferences[traceID] == entry {
+			delete(e.traceReferences, traceID)
+		}
+		e.mu.Unlock()
+	})
 }
 
 func mergedSpanAttributes(span sdktrace.ReadOnlySpan) []attribute.KeyValue {

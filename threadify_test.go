@@ -2,6 +2,7 @@ package threadify
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -286,11 +287,33 @@ func TestConnection_Start_NotConnected(t *testing.T) {
 	}
 }
 
+func joinTestThread(t *testing.T, conn *Connection, mt *mockTransport, response map[string]any, opts ...JoinOption) (*ThreadInstance, error) {
+	t.Helper()
+	after := len(mt.getSent())
+	results := make(chan threadResult, 1)
+	go func() {
+		thread, err := conn.Join(context.Background(), opts...)
+		results <- threadResult{thread, err}
+	}()
+	req := nextParityRequest(t, mt, ActionJoinThread, after)
+	reply := make(map[string]any, len(response)+2)
+	for k, v := range response {
+		reply[k] = v
+	}
+	if _, hasAction := reply["action"]; !hasAction {
+		reply["action"] = ActionJoinThread
+	}
+	reply["requestId"] = req["requestId"]
+	mt.enqueueResponse(reply)
+	res := <-results
+	return res.thread, res.err
+}
+
 func TestConnection_Join_DirectJoin(t *testing.T) {
 	conn, mt := newTestConnection(t)
 	defer func() { _ = conn.Close() }()
 
-	mt.enqueueResponse(map[string]any{
+	thread, err := joinTestThread(t, conn, mt, map[string]any{
 		"action":     "joinThread",
 		"status":     "success",
 		"threadId":   "thread-789",
@@ -299,10 +322,7 @@ func TestConnection_Join_DirectJoin(t *testing.T) {
 		"refs": map[string]any{
 			"orderId": "ORD-123",
 		},
-	})
-
-	ctx := context.Background()
-	thread, err := conn.Join(ctx, WithJoinThreadID("thread-789"), WithJoinRole("logistics"))
+	}, WithJoinThreadID("thread-789"), WithJoinRole("logistics"))
 	if err != nil {
 		t.Fatalf("Join() error: %v", err)
 	}
@@ -325,15 +345,12 @@ func TestConnection_Join_TokenJoin(t *testing.T) {
 	// Token must be >50 chars to trigger token-based join.
 	// dummyJWTToken is used to trigger token-based join.
 	dummyJWTToken := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0aHJlYWRJZCI6InRocmVhZC0xMjMiLCJyb2xlIjoibG9naXN0aWNzIn0.abcdef" // #nosec G101
-	mt.enqueueResponse(map[string]any{
+	thread, err := joinTestThread(t, conn, mt, map[string]any{
 		"action":   "joinThread",
 		"status":   "success",
 		"threadId": "thread-token-123",
 		"role":     "logistics",
-	})
-
-	ctx := context.Background()
-	thread, err := conn.Join(ctx, WithJoinToken(dummyJWTToken))
+	}, WithJoinToken(dummyJWTToken))
 	if err != nil {
 		t.Fatalf("Join() error: %v", err)
 	}
@@ -361,22 +378,139 @@ func TestConnection_Join_EmptyTokenOrID(t *testing.T) {
 	}
 }
 
+func TestConnection_Join_RejectsBothTokenAndThreadID(t *testing.T) {
+	conn, mt := newTestConnection(t)
+	defer func() { _ = conn.Close() }()
+
+	before := len(mt.getSent())
+	_, err := conn.Join(context.Background(), WithJoinToken("hdr.pay.sig"), WithJoinThreadID("thread-1"))
+	if err == nil {
+		t.Fatal("expected error when both WithJoinToken and WithJoinThreadID are provided")
+	}
+	if !strings.Contains(err.Error(), "WithJoinToken") || !strings.Contains(err.Error(), "WithJoinThreadID") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(mt.getSent()) != before {
+		t.Fatal("must not send a WebSocket message when both join options are set")
+	}
+}
+
 func TestConnection_Join_InvalidParams(t *testing.T) {
 	conn, mt := newTestConnection(t)
 	defer func() { _ = conn.Close() }()
 
 	// Since role is now optional, joining just by short ID should succeed
-	mt.enqueueResponse(map[string]any{
+	_, err := joinTestThread(t, conn, mt, map[string]any{
 		"action":   "joinThread",
 		"status":   "success",
 		"threadId": "short-id",
 		"role":     "participant", // mock backend auto-resolved role
-	})
-
-	ctx := context.Background()
-	_, err := conn.Join(ctx, WithJoinThreadID("short-id"))
+	}, WithJoinThreadID("short-id"))
 	if err != nil {
 		t.Errorf("expected success for short ID without role, got: %v", err)
+	}
+}
+
+func TestConnection_Join_InviteRequiredError(t *testing.T) {
+	for _, action := range []string{ActionJoinThread, "error"} {
+		t.Run("action="+action, func(t *testing.T) {
+			conn, mt := newTestConnection(t)
+			defer func() { _ = conn.Close() }()
+
+			_, err := joinTestThread(t, conn, mt, map[string]any{
+				"action":  action,
+				"status":  "error",
+				"code":    ErrCodeInviteRequired,
+				"message": "Joining another team's thread requires an invite token",
+			}, WithJoinThreadID("other-team-thread"), WithJoinRole("supplier"))
+			if err == nil {
+				t.Fatal("expected error for cross-team join without invite token")
+			}
+
+			var reqErr *RequestError
+			if !errors.As(err, &reqErr) {
+				t.Fatalf("expected *RequestError, got %T (%v)", err, err)
+			}
+			if reqErr.Code != ErrCodeInviteRequired {
+				t.Errorf("Code = %q, want %q", reqErr.Code, ErrCodeInviteRequired)
+			}
+			if !strings.Contains(strings.ToLower(reqErr.Message), "invite token") {
+				t.Errorf("Message = %q, want mention of invite token", reqErr.Message)
+			}
+			if reqErr.Response["code"] != ErrCodeInviteRequired {
+				t.Errorf("Response[code] = %v, want %q", reqErr.Response["code"], ErrCodeInviteRequired)
+			}
+		})
+	}
+
+	t.Run("default message when omitted", func(t *testing.T) {
+		conn, mt := newTestConnection(t)
+		defer func() { _ = conn.Close() }()
+
+		_, err := joinTestThread(t, conn, mt, map[string]any{
+			"action": ActionJoinThread,
+			"status": "error",
+			"code":   ErrCodeInviteRequired,
+		}, WithJoinThreadID("other-team-thread"))
+		var reqErr *RequestError
+		if !errors.As(err, &reqErr) {
+			t.Fatalf("expected *RequestError, got %T (%v)", err, err)
+		}
+		if reqErr.Code != ErrCodeInviteRequired {
+			t.Errorf("Code = %q, want %q", reqErr.Code, ErrCodeInviteRequired)
+		}
+		if !strings.Contains(strings.ToLower(reqErr.Error()), "invite token") {
+			t.Errorf("Error() = %q, want mention of invite token", reqErr.Error())
+		}
+	})
+}
+
+func TestConnection_Join_ConcurrentCorrelationAndErrorIsolation(t *testing.T) {
+	conn, mt := newTestConnection(t)
+	defer func() { _ = conn.Close() }()
+
+	resA := make(chan threadResult, 1)
+	resB := make(chan threadResult, 1)
+
+	after := len(mt.getSent())
+	go func() {
+		th, err := conn.Join(context.Background(), WithJoinThreadID("thread-a"), WithJoinRole("buyer"))
+		resA <- threadResult{th, err}
+	}()
+	reqA := nextParityRequest(t, mt, ActionJoinThread, after)
+
+	after = len(mt.getSent())
+	go func() {
+		th, err := conn.Join(context.Background(), WithJoinThreadID("thread-b"), WithJoinRole("seller"))
+		resB <- threadResult{th, err}
+	}()
+	reqB := nextParityRequest(t, mt, ActionJoinThread, after)
+
+	if reqA["requestId"] == reqB["requestId"] {
+		t.Fatal("concurrent Join requests must use distinct requestIds")
+	}
+
+	// Unrelated errors (uncorrelated and mismatched requestId) must not affect either Join.
+	mt.enqueueResponse(map[string]any{"action": "error", "status": "error", "message": "unrelated global error"})
+	mt.enqueueResponse(map[string]any{"action": "error", "requestId": "other-req", "status": "error", "message": "other request failed"})
+
+	// Out-of-order responses: B finishes before A.
+	parityReply(mt, reqB, map[string]any{"threadId": "thread-b", "role": "seller", "accessLevel": "participant"})
+	gotB := <-resB
+	if gotB.err != nil || gotB.thread.ThreadID != "thread-b" || gotB.thread.Role != "seller" {
+		t.Fatalf("unexpected join B result: %+v", gotB)
+	}
+
+	select {
+	case unexpected := <-resA:
+		t.Fatalf("join A should still be pending, got %+v", unexpected)
+	default:
+	}
+
+	parityReply(mt, reqA, map[string]any{"threadId": "thread-a", "role": "buyer", "accessLevel": "participant"})
+	gotA := <-resA
+	if gotA.err != nil || gotA.thread.ThreadID != "thread-a" || gotA.thread.Role != "buyer" {
+		t.Fatalf("unexpected join A result: %+v", gotA)
 	}
 }
 

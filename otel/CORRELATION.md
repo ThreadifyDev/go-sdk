@@ -1,11 +1,20 @@
 # OTel thread keys
 
-The exporter selects an explicit `threadify.thread_id`, then
-`threadify.thread_key`, then `workflow.run_id`, then trace-ID correlation.
-Different traces with the same thread key share one thread and pinned contract.
-`threadify.thread_key` uses the same identity as `connection.Thread(ctx, threadKey)`.
-The Engine rejects conflicting contracts and closed threads instead of reopening
-or replacing them.
+Identity precedence is:
+
+1. `threadify.thread_token`: a signed invitation token (from `InviteParty` or Dashboard **Invite a team / party**). Redeems the invite, attaches the caller's team to the thread, and binds the trace to it. Conflicts with a mismatched `threadify.thread_id` are rejected.
+2. `threadify.thread_id`: an existing internal thread ID (same team only; targeting another team's thread fails with `invite_required`).
+3. `threadify.thread_key`: application-owned run key, scoped per team (`conn.Thread(ctx, threadKey)`).
+4. `workflow.run_id`: optional fallback, scoped per team.
+5. Trace-ID correlation: fallback, scoped per team.
+
+Different traces within the same team carrying the same thread key share one
+thread and pinned contract. Because keys and trace IDs are derived **per team**
+(the `Default` team keeps the legacy unscoped derivation; non-default teams
+derive isolated IDs per team), two different teams using the same key or trace
+ID get separate threads — use `threadify.thread_token` for cross-team span
+joining. The Engine rejects conflicting contracts and closed threads instead of
+reopening or replacing them.
 
 `UseWorkflowRunID` defaults to enabled when nil. To disable only the workflow fallback:
 
@@ -37,9 +46,11 @@ version. Creation options (`threadify.label`, `threadify.contract`,
 metadata. Repeating the same contract is allowed; supplying another is rejected.
 An unknown key without a contract creates a free-form thread.
 
-Root spans do not automatically finish a keyed thread. The boolean
-`threadify.run.complete` marker explicitly finishes a free-form keyed thread after
-all spans in the batch are recorded; contracts control their own completion.
+Root spans do not automatically finish a keyed thread. Spans attached via
+`threadify.thread_token` or `threadify.thread_id` also never auto-complete the
+thread on root export. The boolean `threadify.run.complete` marker explicitly
+finishes a free-form keyed thread after all spans in the batch are recorded;
+contracts control their own completion.
 Trace-only free-form threads complete after their root span. The internal
 trace-only fallback retains the legacy creation operation to preserve the Engine's
 separate trace-ID namespace. Trace and span IDs remain in step context and span

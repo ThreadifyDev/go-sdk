@@ -62,6 +62,7 @@ const (
 	// Fields
 	FieldAction            = "action"
 	FieldStatus            = "status"
+	FieldCode              = "code"
 	FieldMessage           = "message"
 	FieldThreadID          = "threadId"
 	FieldStepName          = "stepName"
@@ -120,6 +121,9 @@ const (
 	StatusPassed     = "passed"
 	StatusCancelled  = "cancelled"
 	StatusCompleted  = "completed"
+
+	// Error codes
+	ErrCodeInviteRequired = "invite_required"
 )
 
 // ConnectOptions holds connection settings. The Engine URL is not one of

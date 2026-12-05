@@ -3,6 +3,7 @@ package threadify
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -317,12 +318,19 @@ type joinConfig struct {
 	role     string
 }
 
+// WithJoinToken joins a thread using an invite token created by InviteParty.
+// This is the standard way to join a thread across teams and for external parties;
+// role and access level are determined by the token.
 func WithJoinToken(token string) JoinOption {
 	return func(c *joinConfig) {
 		c.token = token
 	}
 }
 
+// WithJoinThreadID joins an existing thread directly by thread ID.
+// Direct threadId joins are restricted to services in the same team;
+// joining another team's thread without an invite token fails with a
+// *RequestError whose Code is ErrCodeInviteRequired.
 func WithJoinThreadID(threadID string) JoinOption {
 	return func(c *joinConfig) {
 		c.threadID = threadID
@@ -335,6 +343,10 @@ func WithJoinRole(role string) JoinOption {
 	}
 }
 
+// Join attaches this connection to an existing thread.
+// Use WithJoinToken (standard across teams and external parties) or
+// WithJoinThreadID (same-team services only, optionally with WithJoinRole).
+// Cross-team joins by plain thread ID return a *RequestError with Code ErrCodeInviteRequired.
 func (c *Connection) Join(ctx context.Context, opts ...JoinOption) (*ThreadInstance, error) {
 	if !c.IsConnected() {
 		return nil, fmt.Errorf("not connected. Call Connect() first")
@@ -345,40 +357,69 @@ func (c *Connection) Join(ctx context.Context, opts ...JoinOption) (*ThreadInsta
 		o(cfg)
 	}
 
+	token := strings.TrimSpace(cfg.token)
+	directThreadID := strings.TrimSpace(cfg.threadID)
+	if token != "" && directThreadID != "" {
+		return nil, fmt.Errorf("cannot combine WithJoinToken and WithJoinThreadID")
+	}
+
 	msg := map[string]any{
 		FieldAction: ActionJoinThread,
 	}
 
 	switch {
-	case cfg.token != "":
-		msg[FieldThreadToken] = cfg.token
-		c.logger.Debug("Joining thread with token", "token_preview", cfg.token[:min(20, len(cfg.token))])
-	case cfg.threadID != "":
-		msg[FieldThreadID] = cfg.threadID
+	case token != "":
+		msg[FieldThreadToken] = token
+		c.logger.Debug("Joining thread with token", "token_preview", token[:min(20, len(token))])
+	case directThreadID != "":
+		msg[FieldThreadID] = directThreadID
 		if cfg.role != "" {
 			msg[FieldRole] = cfg.role
 		}
-		c.logger.Debug("Joining thread directly", "threadID", cfg.threadID, "role", cfg.role)
+		c.logger.Debug("Joining thread directly", "threadID", directThreadID, "role", cfg.role)
 	default:
 		return nil, fmt.Errorf("either WithJoinToken or WithJoinThreadID must be provided")
 	}
 
-	resp, err := c.request(ctx, msg, func(m map[string]any) bool {
-		return asString(m[FieldAction]) == ActionJoinThread
-	})
-	if err != nil {
-		return nil, fmt.Errorf("join thread: %w", err)
+	timeout := c.requestTimeout
+	if timeout == 0 {
+		timeout = 10 * time.Second
 	}
-
-	if asString(resp[FieldStatus]) != StatusSuccess {
-		return nil, fmt.Errorf("%s", firstNonEmpty(asString(resp[FieldMessage]), "failed to join thread"))
+	resp, err := c.correlatedRequest(ctx, msg, timeout)
+	if err != nil {
+		var reqErr *RequestError
+		if errors.As(err, &reqErr) && reqErr.Response != nil {
+			code := asString(reqErr.Response[FieldCode])
+			rawMessage := asString(reqErr.Response[FieldMessage])
+			message := firstNonEmpty(rawMessage, "failed to join thread")
+			if code == ErrCodeInviteRequired {
+				if strings.TrimSpace(rawMessage) == "" {
+					message = "Joining another team's thread requires an invite token"
+				} else if !strings.Contains(strings.ToLower(rawMessage), "invite") {
+					message = rawMessage + " (joining another team's thread requires an invite token)"
+				}
+			}
+			if code == "" {
+				code = reqErr.Code
+			}
+			return nil, &RequestError{
+				Code:      code,
+				Message:   message,
+				RequestID: reqErr.RequestID,
+				Response:  reqErr.Response,
+				Cause:     reqErr.Cause,
+			}
+		}
+		return nil, fmt.Errorf("join thread: %w", err)
 	}
 
 	threadID := asString(resp[FieldThreadID])
 	threadRole := asString(resp[FieldRole])
 	thread := newThreadInstance(c, threadID, asString(resp[FieldContractID]), threadRole, asString(resp[FieldAccessLevel]), mapStringValues(asMap(resp[FieldRefs])))
 	applyThreadMetadata(thread, resp)
-	c.threads.Store(threadID, thread)
+	if existing, loaded := c.threads.LoadOrStore(threadID, thread); loaded {
+		thread.shared = existing.(*ThreadInstance).runtime()
+	}
 	c.logger.Debug("Joined thread", "threadID", threadID, "role", threadRole)
 	return thread, nil
 }

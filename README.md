@@ -64,9 +64,12 @@ conn, err := threadify.Connect(ctx, "https://threadify.example.com", "your-api-k
 ### 2. Create or Resume by Thread Key
 
 `Thread(ctx, threadKey, options...)` atomically creates or resumes a thread within
-the authenticated tenant. Choose a stable application identifier for the session,
-order, or process. The Engine owns the generated `ThreadID` and key mapping, so
-callers do not need to persist the ID or retain a handle across requests.
+the authenticated company and caller's team. Keys are scoped **per team** (the
+`Default` team keeps the legacy unscoped derivation; non-default teams derive
+isolated IDs per team, so two different teams using the same key get separate
+threads). Choose a stable application identifier for the session, order, or
+process. The Engine owns the generated `ThreadID` and key mapping, so callers do
+not need to persist the ID or retain a handle across requests.
 
 ```go
 // Initialization: options supply creation defaults.
@@ -101,24 +104,35 @@ process needs a new key. Keys are trimmed, non-empty UTF-8 strings limited to
 
 ### 3. Join an Existing Thread
 
-You can join a thread by its ID or using a secure token.
+Use an **invitation token** (standard across teams and external parties) or join
+directly by `threadId` (**same team only**).
 
 ```go
-// Join by ID
-thread, err := conn.Join(ctx, 
-    threadify.WithJoinThreadID("thread-123"), 
-    threadify.WithJoinRole("logistics"),
-)
-
+// 1. Standard (cross-team & external parties): invite and join by token
+// Or generate a token from Dashboard → "Invite a team / party".
+invite, err := ownerThread.InviteParty(ctx, threadify.InviteOptions{
+    Role:        "logistics",
+    AccessLevel: threadify.ForParticipant, // or ForExternal (default), ForObserver
+    ExpiresIn:   "24h",
+})
 if err != nil {
     log.Fatal(err)
 }
 
-// Join by Token
-thread, err := conn.Join(ctx, 
-    threadify.WithJoinToken("ey..."),
+// Redeeming the token grants the encoded role/access and adds the joining team to the thread.
+thread, err := otherConn.Join(ctx,
+    threadify.WithJoinToken(invite.Token),
 )
+if err != nil {
+    log.Fatal(err)
+}
 
+// 2. Same team only: direct join by threadId
+// Returns a *RequestError with Code == threadify.ErrCodeInviteRequired ("invite_required") across teams.
+sameTeamThread, err := conn.Join(ctx,
+    threadify.WithJoinThreadID("thread-123"),
+    threadify.WithJoinRole("logistics"),
+)
 if err != nil {
     log.Fatal(err)
 }
@@ -207,9 +221,9 @@ Omit the entire options value when resuming with an existing key.
 
 ### Join Options
 
--   `WithJoinThreadID(string)`: Join by Thread ID.
+-   `WithJoinToken(string)`: Join using a signed invitation token (standard across teams and external parties).
+-   `WithJoinThreadID(string)`: Join directly by Thread ID (same team only; returns `*RequestError` with `Code == threadify.ErrCodeInviteRequired` across teams).
 -   `WithJoinRole(string)`: Set the role when joining by ID.
--   `WithJoinToken(string)`: Join using a secure invitation token.
 
 ## Versioning & Releases
 
@@ -277,12 +291,14 @@ otel.SetTracerProvider(provider)
 ```
 
 Set `threadify.thread_key` on spans (or resource attributes) to use the same
-application identity as `conn.Thread`. `workflow.run_id` is the fallback when
-`UseWorkflowRunID` is nil or true. Direct `threadify.thread_id` targeting takes
-precedence. `threadify.label`, `threadify.contract`, `threadify.role`,
-`threadify.service`, and `threadify.tags` supply creation defaults. Prefer
-initializing contracted sessions with `conn.Thread` before spans are exported;
-subsequent spans only need `threadify.thread_key`.
+per-team application identity as `conn.Thread`. `workflow.run_id` is the
+fallback when `UseWorkflowRunID` is nil or true. `threadify.thread_token`
+(signed invitation token for cross-team/external span joining) takes highest
+precedence, followed by same-team `threadify.thread_id` (fails with
+`invite_required` across teams). `threadify.label`, `threadify.contract`,
+`threadify.role`, `threadify.service`, and `threadify.tags` supply creation
+defaults. Prefer initializing contracted sessions with `conn.Thread` before
+spans are exported; subsequent spans only need `threadify.thread_key`.
 
 ```go
 ctx, span := otel.Tracer("agent").Start(ctx, "tool_call", trace.WithAttributes(

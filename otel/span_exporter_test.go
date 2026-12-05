@@ -70,6 +70,8 @@ func TestThreadKeySelection(t *testing.T) {
 		{name: "disabled", attrs: []attribute.KeyValue{attribute.String("workflow.run_id", "run")}, opt: &disabled},
 		{name: "explicit with disabled", attrs: []attribute.KeyValue{attribute.String("threadify.thread_key", "explicit")}, opt: &disabled, want: "explicit"},
 		{name: "internal target", attrs: []attribute.KeyValue{attribute.String("threadify.thread_id", "internal"), attribute.Int("workflow.run_id", 4)}},
+		{name: "invite token on span", attrs: []attribute.KeyValue{attribute.String("threadify.thread_token", "hdr.pay.sig"), attribute.String("workflow.run_id", "run")}},
+		{name: "invite token on resource", resource: []attribute.KeyValue{attribute.String("threadify.thread_token", "hdr.pay.sig")}, attrs: []attribute.KeyValue{attribute.String("workflow.run_id", "run")}},
 		{name: "blank key", attrs: []attribute.KeyValue{attribute.String("threadify.thread_key", " ")}, invalid: true},
 		{name: "invalid type", attrs: []attribute.KeyValue{attribute.Int("workflow.run_id", 4)}, invalid: true},
 		{name: "byte limit", attrs: []attribute.KeyValue{attribute.String("workflow.run_id", strings.Repeat("é", 513))}, invalid: true},

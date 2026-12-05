@@ -32,6 +32,9 @@ func TestRecordedSpanTimestampsAndRefs(t *testing.T) {
 			}
 			action, _ := msg["action"].(string)
 			response := map[string]any{"action": action, "status": "success", "threadId": "thread-otel", "role": "processor"}
+			if reqID, ok := msg["requestId"]; ok {
+				response["requestId"] = reqID
+			}
 			if action == "addRefs" || action == "recordThreadEvent" {
 				events <- msg
 			}

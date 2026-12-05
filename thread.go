@@ -2,6 +2,7 @@ package threadify
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -107,8 +108,32 @@ func (t *ThreadInstance) InviteParty(ctx context.Context, opts InviteOptions) (*
 		ThreadID:    t.ThreadID,
 		Role:        asString(resp[FieldRole]),
 		AccessLevel: asString(resp[FieldAccessLevel]),
-		ExpiresAt:   asString(resp[FieldExpiresAt]),
+		ExpiresAt:   formatExpiresAt(resp[FieldExpiresAt]),
 	}, nil
+}
+
+func formatExpiresAt(v any) string {
+	switch val := v.(type) {
+	case string:
+		return val
+	case float64:
+		if val > 0 {
+			return time.Unix(int64(val), 0).UTC().Format(time.RFC3339)
+		}
+	case int64:
+		if val > 0 {
+			return time.Unix(val, 0).UTC().Format(time.RFC3339)
+		}
+	case int:
+		if val > 0 {
+			return time.Unix(int64(val), 0).UTC().Format(time.RFC3339)
+		}
+	case json.Number:
+		if secs, err := val.Int64(); err == nil && secs > 0 {
+			return time.Unix(secs, 0).UTC().Format(time.RFC3339)
+		}
+	}
+	return ""
 }
 
 func (t *ThreadInstance) WaitForNotification(ctx context.Context, stepName string, opts *WaitOptions) (*Notification, error) {

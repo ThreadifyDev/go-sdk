@@ -7,10 +7,13 @@
 * `Connection.Record(ctx, threadKey, stepName, RecordOptions{...})` creates or resumes the thread and records the step in one message. Use it when nothing else needs the thread handle: a process that closes or exits mid-report can no longer leave a thread with no step. `RecordOptions` holds `Status`, `Context`, `Message`, `IdempotencyKey`, `ServiceName`, `Thread` (`RecordThreadOptions`: `Label`, `Contract`, `Role`, `Refs`, `Tags`), `WaitFor` and `Timeout`. Needs an Engine that accepts `threadKey` on `recordThreadEvent`; older Engines return `CodeUnsupportedEngine`.
 * `Connection.Shutdown(ctx)` closes after requests already sent have their replies, or when `ctx` ends.
 * `StepResult.ThreadKey`, set by `Record`.
+* Team-scoped thread joining and OpenTelemetry correlation: `Connection.Join` supports signed invite tokens via `WithJoinToken` (rejecting conflicting `WithJoinToken` + `WithJoinThreadID`) and surfaces `invite_required` errors for cross-team plain IDs. `otel.SpanExporter` supports `threadify.thread_token`, rejects conflicting token/thread ID attributes, and never auto-completes threads joined by explicit token or ID.
 
 ### Fixed
 
 * `Close()` waits up to `DefaultCloseTimeout` (5s) for requests already sent, such as a `Thread` call and the step that follows it. Previously it cut the transport immediately, so a concurrent report could lose its step.
+* `Connection.Join` now correlates responses by `requestId` so concurrent joins and unrelated error frames cannot interfere.
+* `InviteResponse.ExpiresAt` now decodes numeric Unix timestamp values returned by the Engine into RFC3339 strings.
 
 ## [0.4.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.3.0...v0.4.0) (2026-12-04)
 

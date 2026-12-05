@@ -134,3 +134,56 @@ func TestThreadInstance_Cleanup(t *testing.T) {
 		t.Error("expected thread to be removed from connection")
 	}
 }
+
+func TestThreadInstance_InviteParty_ExpiresAtFormats(t *testing.T) {
+	t.Run("numeric float64 unix epoch seconds", func(t *testing.T) {
+		conn, mt := newTestConnection(t)
+		defer func() { _ = conn.Close() }()
+
+		ts := int64(1796515200) // 2026-12-06T00:00:00Z
+		mt.enqueueResponse(map[string]any{
+			"action":      ActionInviteParty,
+			"status":      StatusSuccess,
+			"threadToken": "hdr.pay.sig",
+			"role":        "supplier",
+			"accessLevel": "participant",
+			"expiresAt":   float64(ts),
+		})
+
+		thread := &ThreadInstance{ThreadID: "thread-invite-1", conn: conn}
+		resp, err := thread.InviteParty(context.Background(), InviteOptions{Role: "supplier", AccessLevel: ForParticipant})
+		if err != nil {
+			t.Fatalf("InviteParty() error: %v", err)
+		}
+		want := time.Unix(ts, 0).UTC().Format(time.RFC3339)
+		if resp.ExpiresAt != want {
+			t.Fatalf("ExpiresAt = %q, want %q", resp.ExpiresAt, want)
+		}
+		if resp.Token != "hdr.pay.sig" {
+			t.Fatalf("Token = %q, want hdr.pay.sig", resp.Token)
+		}
+	})
+
+	t.Run("string RFC3339 timestamp", func(t *testing.T) {
+		conn, mt := newTestConnection(t)
+		defer func() { _ = conn.Close() }()
+
+		mt.enqueueResponse(map[string]any{
+			"action":      ActionInviteParty,
+			"status":      StatusSuccess,
+			"threadToken": "hdr.pay.sig2",
+			"role":        "observer",
+			"accessLevel": "observer",
+			"expiresAt":   "2026-12-06T00:00:00Z",
+		})
+
+		thread := &ThreadInstance{ThreadID: "thread-invite-2", conn: conn}
+		resp, err := thread.InviteParty(context.Background(), InviteOptions{Role: "observer", AccessLevel: ForObserver})
+		if err != nil {
+			t.Fatalf("InviteParty() error: %v", err)
+		}
+		if resp.ExpiresAt != "2026-12-06T00:00:00Z" {
+			t.Fatalf("ExpiresAt = %q, want 2026-12-06T00:00:00Z", resp.ExpiresAt)
+		}
+	})
+}

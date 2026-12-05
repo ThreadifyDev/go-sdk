@@ -3,12 +3,14 @@ package otel
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	threadify "github.com/ThreadifyDev/go-sdk"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -182,5 +184,186 @@ func TestTraceOnlyResumeRecoversStoredSessionKey(t *testing.T) {
 	}
 	if resolves != 1 {
 		t.Fatalf("later span failed to use recovered key: %d", resolves)
+	}
+}
+
+func TestExporterThreadTokenJoinsAndSkipsAutoComplete(t *testing.T) {
+	conn, mt := exporterTestConnection(t, "", "")
+	exporter := NewSpanExporter(conn, SpanExporterOptions{})
+	token := "eyJhbGciOiJIUzI1NiJ9.eyJ0aHJlYWRJZCI6InQtMSJ9.sig"
+
+	spanWithAttr := tracetest.SpanStub{
+		Name:        "partner.step",
+		StartTime:   time.Now(),
+		EndTime:     time.Now(),
+		SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{5}, SpanID: trace.SpanID{1}}),
+		Attributes: []attribute.KeyValue{
+			attribute.String("threadify.thread_token", "  "+token+"  "),
+			attribute.String("threadify.thread_id", "thread-1"),
+			attribute.String("threadify.thread_key", "should-not-use-key"),
+			attribute.String("custom.attr", "ok"),
+		},
+	}.Snapshot()
+
+	spanWithResource := tracetest.SpanStub{
+		Name:        "partner.resource_step",
+		StartTime:   time.Now(),
+		EndTime:     time.Now(),
+		SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{6}, SpanID: trace.SpanID{2}}),
+		Resource:    resource.NewSchemaless(attribute.String("threadify.thread_token", " "+token+"\n")),
+	}.Snapshot()
+
+	if err := exporter.ExportSpans(context.Background(), []sdktrace.ReadOnlySpan{spanWithAttr, spanWithResource}); err != nil {
+		t.Fatalf("ExportSpans() error: %v", err)
+	}
+
+	mt.mu.Lock()
+	defer mt.mu.Unlock()
+	joins, steps := 0, 0
+	for _, msg := range mt.sent {
+		switch msg["action"] {
+		case "thread", "startThread":
+			t.Fatalf("unexpected action %v when threadify.thread_token is set", msg["action"])
+		case "threadEnd":
+			t.Fatal("threadify.thread_token root span must not auto-complete the thread")
+		case "joinThread":
+			joins++
+			if msg["threadToken"] != token {
+				t.Fatalf("joinThread threadToken = %v, want %q", msg["threadToken"], token)
+			}
+			if _, hasID := msg["threadId"]; hasID {
+				t.Fatalf("joinThread should not send threadId when joining by token: %v", msg)
+			}
+		case "recordThreadEvent":
+			steps++
+			if ctxMap, ok := msg["context"].(map[string]any); ok {
+				if _, leaked := ctxMap["threadify.thread_token"]; leaked {
+					t.Fatalf("threadify.thread_token leaked into step context: %v", ctxMap)
+				}
+			}
+		}
+	}
+	if joins != 2 || steps != 2 {
+		t.Fatalf("joins=%d steps=%d, want 2 and 2", joins, steps)
+	}
+}
+
+func TestExporterRootSpanOnTokenOrIDJoinedTraceNeverCompletes(t *testing.T) {
+	conn, mt := exporterTestConnection(t, "", "")
+	exporter := NewSpanExporter(conn, SpanExporterOptions{})
+	token := "eyJhbGciOiJIUzI1NiJ9.eyJ0aHJlYWRJZCI6InQtMSJ9.sig"
+
+	childToken := tracetest.SpanStub{
+		Name:        "partner.child",
+		StartTime:   time.Now(),
+		EndTime:     time.Now(),
+		SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{10}, SpanID: trace.SpanID{2}}),
+		Parent:      trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{10}, SpanID: trace.SpanID{1}}),
+		Attributes:  []attribute.KeyValue{attribute.String("threadify.thread_token", token)},
+	}.Snapshot()
+	rootAfterToken := tracetest.SpanStub{
+		Name:        "partner.root",
+		StartTime:   time.Now(),
+		EndTime:     time.Now(),
+		SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{10}, SpanID: trace.SpanID{1}}),
+	}.Snapshot()
+
+	childID := tracetest.SpanStub{
+		Name:        "same_team.child",
+		StartTime:   time.Now(),
+		EndTime:     time.Now(),
+		SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{11}, SpanID: trace.SpanID{2}}),
+		Parent:      trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{11}, SpanID: trace.SpanID{1}}),
+		Attributes:  []attribute.KeyValue{attribute.String("threadify.thread_id", "thread-1")},
+	}.Snapshot()
+	rootAfterID := tracetest.SpanStub{
+		Name:        "same_team.root",
+		StartTime:   time.Now(),
+		EndTime:     time.Now(),
+		SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{11}, SpanID: trace.SpanID{1}}),
+	}.Snapshot()
+
+	if err := exporter.ExportSpans(context.Background(), []sdktrace.ReadOnlySpan{childToken, rootAfterToken, childID, rootAfterID}); err != nil {
+		t.Fatalf("ExportSpans() error: %v", err)
+	}
+
+	mt.mu.Lock()
+	defer mt.mu.Unlock()
+	for _, msg := range mt.sent {
+		if msg["action"] == "threadEnd" {
+			t.Fatal("root span on token-joined or id-joined trace must never call threadEnd")
+		}
+	}
+}
+
+func TestExporterConflictingThreadTokenAndThreadIDRejected(t *testing.T) {
+	conn, _ := exporterTestConnection(t, "", "")
+	exporter := NewSpanExporter(conn, SpanExporterOptions{})
+	token := "eyJhbGciOiJIUzI1NiJ9.eyJ0aHJlYWRJZCI6InQtMSJ9.sig"
+	traceID := trace.TraceID{12}
+
+	conflictSpan := tracetest.SpanStub{
+		Name:        "partner.conflict",
+		StartTime:   time.Now(),
+		EndTime:     time.Now(),
+		SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: traceID, SpanID: trace.SpanID{1}}),
+		Attributes: []attribute.KeyValue{
+			attribute.String("threadify.thread_token", token),
+			attribute.String("threadify.thread_id", "different-thread"),
+		},
+	}.Snapshot()
+
+	err := exporter.ExportSpans(context.Background(), []sdktrace.ReadOnlySpan{conflictSpan})
+	if err == nil || !strings.Contains(err.Error(), "threadify.thread_token conflicts with threadify.thread_id") {
+		t.Fatalf("ExportSpans() error = %v, want conflict error", err)
+	}
+	if _, cached := exporter.getCachedThread(traceID.String()); cached {
+		t.Fatal("conflicting token+threadId must not poison traceThreadMap")
+	}
+	if exporter.isExplicitTargetTrace(traceID.String()) {
+		t.Fatal("conflicting token+threadId must not mark trace as explicit")
+	}
+
+	// Retry without mismatch succeeds.
+	validSpan := tracetest.SpanStub{
+		Name:        "partner.ok",
+		StartTime:   time.Now(),
+		EndTime:     time.Now(),
+		SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: traceID, SpanID: trace.SpanID{2}}),
+		Attributes:  []attribute.KeyValue{attribute.String("threadify.thread_token", token)},
+	}.Snapshot()
+	if err := exporter.ExportSpans(context.Background(), []sdktrace.ReadOnlySpan{validSpan}); err != nil {
+		t.Fatalf("subsequent valid ExportSpans() error: %v", err)
+	}
+}
+
+func TestExporterTTLExpiryPreservesRefreshedEntry(t *testing.T) {
+	conn, _ := exporterTestConnection(t, "", "")
+	exporter := NewSpanExporter(conn, SpanExporterOptions{})
+	exporter.cacheTTL = 60 * time.Millisecond
+
+	first := &threadify.ThreadInstance{ThreadID: "first"}
+	second := &threadify.ThreadInstance{ThreadID: "second"}
+	exporter.cacheThread("trace-ttl", first, true)
+
+	time.Sleep(35 * time.Millisecond)
+	exporter.cacheThread("trace-ttl", second, true)
+
+	// First timer fires at ~60ms; refreshed entry expires at ~95ms.
+	time.Sleep(40 * time.Millisecond)
+	got, ok := exporter.getCachedThread("trace-ttl")
+	if !ok || got != second {
+		t.Fatalf("refreshed cache entry evicted by stale timer: ok=%v got=%v", ok, got)
+	}
+	if !exporter.isExplicitTargetTrace("trace-ttl") {
+		t.Fatal("refreshed explicit target marker evicted by stale timer")
+	}
+
+	time.Sleep(45 * time.Millisecond)
+	if _, ok := exporter.getCachedThread("trace-ttl"); ok {
+		t.Fatal("expected refreshed cache entry to expire after its own TTL")
+	}
+	if exporter.isExplicitTargetTrace("trace-ttl") {
+		t.Fatal("expected refreshed explicit target marker to expire after its own TTL")
 	}
 }
