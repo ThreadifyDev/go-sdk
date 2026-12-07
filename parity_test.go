@@ -3,6 +3,7 @@ package threadify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -69,10 +70,10 @@ func TestParityPermissionAndValidation(t *testing.T) {
 	thread := newThreadInstance(conn, "thread-1", "", "", "", nil)
 	grants := make(chan *PermissionGrant, 1)
 	errs := make(chan error, 1)
-	go func() { g, e := thread.WaitFor(context.Background(), "charge", nil); grants <- g; errs <- e }()
-	req := nextParityRequest(t, mt, "waitFor", 0)
-	parityReply(mt, map[string]any{"action": "waitFor", "requestId": "wrong"}, map[string]any{"decision": "allowed"})
-	mt.enqueueResponse(map[string]any{"action": "waitFor", "status": "success", "decision": "allowed"})
+	go func() { g, e := thread.Can(context.Background(), "charge", nil); grants <- g; errs <- e }()
+	req := nextParityRequest(t, mt, "can", 0)
+	parityReply(mt, map[string]any{"action": "can", "requestId": "wrong"}, map[string]any{"decision": "allowed"})
+	mt.enqueueResponse(map[string]any{"action": "can", "status": "success", "decision": "allowed"})
 	select {
 	case <-grants:
 		t.Fatal("accepted uncorrelated permission")
@@ -111,11 +112,11 @@ func TestParityConcurrentWaits(t *testing.T) {
 	thread := newThreadInstance(conn, "thread", "", "", "", nil)
 	first := make(chan error, 1)
 	second := make(chan error, 1)
-	go func() { _, e := thread.WaitFor(context.Background(), "first", nil); first <- e }()
-	one := nextParityRequest(t, mt, "waitFor", 0)
+	go func() { _, e := thread.Can(context.Background(), "first", nil); first <- e }()
+	one := nextParityRequest(t, mt, "can", 0)
 	before := len(mt.getSent())
-	go func() { _, e := thread.WaitFor(context.Background(), "second", nil); second <- e }()
-	two := nextParityRequest(t, mt, "waitFor", before)
+	go func() { _, e := thread.Can(context.Background(), "second", nil); second <- e }()
+	two := nextParityRequest(t, mt, "can", before)
 	parityReply(mt, two, map[string]any{"decision": "allowed", "invocationId": two["invocationId"]})
 	if err := <-second; err != nil {
 		t.Fatal(err)
@@ -138,13 +139,13 @@ func TestParityWaitCancellationAndDisconnect(t *testing.T) {
 			thread := newThreadInstance(conn, "thread", "", "", "", nil)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			opts := &WaitOptions{Timeout: time.Second}
+			opts := &CanOptions{Timeout: time.Second}
 			if mode == "timeout" {
 				opts.Timeout = 20 * time.Millisecond
 			}
 			errs := make(chan error, 1)
-			go func() { _, err := thread.WaitFor(ctx, "blocked", opts); errs <- err }()
-			req := nextParityRequest(t, mt, "waitFor", 0)
+			go func() { _, err := thread.Can(ctx, "blocked", opts); errs <- err }()
+			req := nextParityRequest(t, mt, "can", 0)
 			if mode == "cancel" {
 				cancel()
 			}
@@ -212,8 +213,8 @@ func TestParityWrongInvocationAndDuplicateValidation(t *testing.T) {
 	defer conn.Close()
 	thread := newThreadInstance(conn, "thread", "", "", "", nil)
 	errs := make(chan error, 1)
-	go func() { _, err := thread.WaitFor(context.Background(), "charge", nil); errs <- err }()
-	req := nextParityRequest(t, mt, "waitFor", 0)
+	go func() { _, err := thread.Can(context.Background(), "charge", nil); errs <- err }()
+	req := nextParityRequest(t, mt, "can", 0)
 	parityReply(mt, req, map[string]any{"decision": "allowed", "invocationId": "different"})
 	var detail *RequestError
 	if err := <-errs; !errors.As(err, &detail) || detail.Code != "THREADIFY_INVALID_WAIT_RESPONSE" {
@@ -234,8 +235,8 @@ func TestParityGrantCancel(t *testing.T) {
 	thread := newThreadInstance(conn, "thread", "", "", "", nil)
 	grants := make(chan *PermissionGrant, 1)
 	errs := make(chan error, 1)
-	go func() { g, e := thread.WaitFor(context.Background(), "charge", nil); grants <- g; errs <- e }()
-	req := nextParityRequest(t, mt, "waitFor", 0)
+	go func() { g, e := thread.Can(context.Background(), "charge", nil); grants <- g; errs <- e }()
+	req := nextParityRequest(t, mt, "can", 0)
 	parityReply(mt, req, map[string]any{"decision": "allowed", "invocationId": req["invocationId"]})
 	grant := <-grants
 	if err := <-errs; err != nil {
@@ -243,7 +244,7 @@ func TestParityGrantCancel(t *testing.T) {
 	}
 	before := len(mt.getSent())
 	go func() { _, err := grant.Cancel(context.Background()); errs <- err }()
-	req = nextParityRequest(t, mt, "waitFor", before)
+	req = nextParityRequest(t, mt, "can", before)
 	if !asBool(req["cancel"]) || req["invocationId"] != grant.InvocationID {
 		t.Fatal(req)
 	}
@@ -270,5 +271,72 @@ func TestParityHTTPPolicyErrors(t *testing.T) {
 			t.Fatalf("GraphQL %d: %v", status, err)
 		}
 		server.Close()
+	}
+}
+
+func TestParityCanSendsContext(t *testing.T) {
+	conn, mt := newTestConnection(t)
+	defer conn.Close()
+	thread := newThreadInstance(conn, "thread", "", "", "", nil)
+	errs := make(chan error, 1)
+	go func() {
+		_, err := thread.Can(context.Background(), "issue_refund", &CanOptions{Context: map[string]any{"amount": 250}})
+		errs <- err
+	}()
+	req := nextParityRequest(t, mt, "can", 0)
+	ctxField, _ := req[FieldContext].(map[string]any)
+	if fmt.Sprint(ctxField["amount"]) != "250" || !asBool(req["await"]) {
+		t.Fatalf("bad can request %+v", req)
+	}
+	parityReply(mt, req, map[string]any{"decision": "allowed", "invocationId": req["invocationId"]})
+	if err := <-errs; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParityWaitForLooksBack(t *testing.T) {
+	conn, mt := newTestConnection(t)
+	defer conn.Close()
+	thread := newThreadInstance(conn, "thread", "", "", "", nil)
+	results := make(chan *WaitResult, 1)
+	errs := make(chan error, 1)
+	go func() {
+		r, err := thread.WaitFor(context.Background(), "funds_settled", nil)
+		results <- r
+		errs <- err
+	}()
+	req := nextParityRequest(t, mt, "waitFor", 0)
+	if req[FieldStepName] != "funds_settled" || req[FieldStepID] != nil || req["invocationId"] != nil || !asBool(req["await"]) {
+		t.Fatalf("bad waitFor request %+v", req)
+	}
+	parityReply(mt, req, map[string]any{"decision": "passed", "stepId": "event-9"})
+	if err := <-errs; err != nil {
+		t.Fatal(err)
+	}
+	if r := <-results; r.StepID != "event-9" {
+		t.Fatalf("%+v", r)
+	}
+	if _, ok := thread.invocationGrants.Load("funds_settled"); ok {
+		t.Fatal("waitFor must not create a grant")
+	}
+}
+
+func TestParityWaitForRejectsIncorrectStep(t *testing.T) {
+	for decision, code := range map[string]string{
+		"violated":    "THREADIFY_VALIDATION_VIOLATED",
+		"failed":      "THREADIFY_STEP_FAILED",
+		"unavailable": "THREADIFY_VALIDATION_UNAVAILABLE",
+	} {
+		_, err := checkedOutcome(map[string]any{"decision": decision, "stepId": "event-3"}, "")
+		var detail *RequestError
+		if !errors.As(err, &detail) || detail.Code != code || detail.StepID != "event-3" {
+			t.Fatalf("%s: %v", decision, err)
+		}
+	}
+	if _, err := checkedOutcome(map[string]any{"decision": "passed", "stepId": "other"}, "event-1"); err == nil {
+		t.Fatal("accepted a different event")
+	}
+	if r, err := checkedOutcome(map[string]any{"decision": "passed", "stepId": "event-1"}, "event-1"); err != nil || r.StepID != "event-1" {
+		t.Fatalf("%v %v", r, err)
 	}
 }

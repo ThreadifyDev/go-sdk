@@ -14,6 +14,7 @@ const (
 	CodeWaitTimeout         = "THREADIFY_WAIT_TIMEOUT"
 	CodeInvalidWaitResponse = "THREADIFY_INVALID_WAIT_RESPONSE"
 	ActionWaitFor           = "waitFor"
+	ActionCan               = "can"
 )
 
 // RequestError retains identity needed to inspect or retry an uncertain operation.
@@ -49,6 +50,22 @@ type ReportOptions struct {
 type PermissionGrant struct {
 	WaitResult
 	thread *ThreadInstance
+}
+
+// CanOptions configures Can.
+type CanOptions struct {
+	// Context is the data the step will be reported with, so `before` rules can judge it.
+	Context map[string]any
+	// InvocationID reuses a known invocation to get the same reservation back after a crash.
+	InvocationID string
+	Timeout      time.Duration
+}
+
+// WaitForOptions configures WaitFor.
+type WaitForOptions struct {
+	// StepID waits on this exact event instead of the latest report of the step.
+	StepID  string
+	Timeout time.Duration
 }
 
 func uniqueRequestID() (string, error) {
@@ -175,8 +192,11 @@ func checkedValidation(response map[string]any, id string) (*WaitResult, error) 
 	return result, nil
 }
 
-// WaitFor waits for permission to execute a single contract invocation.
-func (t *ThreadInstance) WaitFor(ctx context.Context, stepName string, opts *WaitOptions) (*PermissionGrant, error) {
+// Can asks whether stepName may run next. The Engine runs the rulebook's `before`
+// rules with opts.Context. When they allow it, the step is reserved for this
+// invocation until it's reported or the grant is cancelled, so two callers can't
+// act on the same "yes". Any other answer returns THREADIFY_PERMISSION_DENIED.
+func (t *ThreadInstance) Can(ctx context.Context, stepName string, opts *CanOptions) (*PermissionGrant, error) {
 	if t == nil {
 		return nil, fmt.Errorf("ThreadInstance is nil")
 	}
@@ -185,8 +205,9 @@ func (t *ThreadInstance) WaitFor(ctx context.Context, stepName string, opts *Wai
 	}
 	var timeout time.Duration
 	var id string
+	var stepContext map[string]any
 	if opts != nil {
-		timeout, id = opts.Timeout, opts.InvocationID
+		timeout, id, stepContext = opts.Timeout, opts.InvocationID, opts.Context
 	}
 	timeout, err := waitTimeout(timeout)
 	if err != nil {
@@ -198,7 +219,11 @@ func (t *ThreadInstance) WaitFor(ctx context.Context, stepName string, opts *Wai
 			return nil, err
 		}
 	}
-	response, err := t.conn.correlatedRequest(ctx, map[string]any{FieldAction: ActionWaitFor, FieldThreadID: t.ThreadID, FieldStepName: stepName, "invocationId": id, "await": true, "timeoutMs": int((timeout + time.Millisecond - 1) / time.Millisecond)}, timeout)
+	msg := map[string]any{FieldAction: ActionCan, FieldThreadID: t.ThreadID, FieldStepName: stepName, "invocationId": id, "await": true, "timeoutMs": int((timeout + time.Millisecond - 1) / time.Millisecond)}
+	if len(stepContext) > 0 {
+		msg[FieldContext] = stepContext
+	}
+	response, err := t.conn.correlatedRequest(ctx, msg, timeout)
 	if err != nil {
 		var detail *RequestError
 		if errors.As(err, &detail) {
@@ -220,25 +245,33 @@ func (t *ThreadInstance) WaitFor(ctx context.Context, stepName string, opts *Wai
 	t.runtime().invocationGrants.Store(stepName, grant)
 	return grant, nil
 }
-func (t *ThreadInstance) WaitForValidation(ctx context.Context, stepName, stepID string, opts *WaitOptions) (*WaitResult, error) {
+
+// WaitFor waits until stepName has happened and been judged correct: it
+// succeeded and every rule on it passed. Without opts.StepID it waits on the
+// latest report of the step from any service; with it, on that exact event.
+// It returns THREADIFY_VALIDATION_VIOLATED, THREADIFY_STEP_FAILED or
+// THREADIFY_VALIDATION_UNAVAILABLE when the step isn't correct.
+func (t *ThreadInstance) WaitFor(ctx context.Context, stepName string, opts *WaitForOptions) (*WaitResult, error) {
 	if t == nil {
 		return nil, fmt.Errorf("ThreadInstance is nil")
 	}
 	if err := requireNonEmpty("stepName", stepName); err != nil {
 		return nil, err
 	}
-	if err := requireNonEmpty("stepID", stepID); err != nil {
-		return nil, err
-	}
 	var timeout time.Duration
+	var stepID string
 	if opts != nil {
-		timeout = opts.Timeout
+		timeout, stepID = opts.Timeout, opts.StepID
 	}
 	timeout, err := waitTimeout(timeout)
 	if err != nil {
 		return nil, err
 	}
-	response, err := t.conn.correlatedRequest(ctx, map[string]any{FieldAction: ActionWaitFor, FieldThreadID: t.ThreadID, FieldStepName: stepName, FieldStepID: stepID, "await": true, "timeoutMs": int((timeout + time.Millisecond - 1) / time.Millisecond)}, timeout)
+	msg := map[string]any{FieldAction: ActionWaitFor, FieldThreadID: t.ThreadID, FieldStepName: stepName, "await": true, "timeoutMs": int((timeout + time.Millisecond - 1) / time.Millisecond)}
+	if stepID != "" {
+		msg[FieldStepID] = stepID
+	}
+	response, err := t.conn.correlatedRequest(ctx, msg, timeout)
 	if err != nil {
 		var detail *RequestError
 		if errors.As(err, &detail) {
@@ -246,13 +279,38 @@ func (t *ThreadInstance) WaitForValidation(ctx context.Context, stepName, stepID
 		}
 		return nil, err
 	}
-	return checkedValidation(response, stepID)
+	return checkedOutcome(response, stepID)
+}
+
+// checkedOutcome accepts a step only when it succeeded and every rule on it passed.
+func checkedOutcome(response map[string]any, stepID string) (*WaitResult, error) {
+	result, err := checkedWait(response)
+	if err != nil {
+		var detail *RequestError
+		if errors.As(err, &detail) && detail.StepID == "" {
+			detail.StepID = stepID
+		}
+		return nil, err
+	}
+	if stepID != "" && result.StepID != stepID {
+		return nil, &RequestError{Code: CodeInvalidWaitResponse, Message: "Engine returned a different event", StepID: stepID}
+	}
+	switch result.Decision {
+	case "passed":
+		return result, nil
+	case "violated":
+		return nil, &RequestError{Code: "THREADIFY_VALIDATION_VIOLATED", Message: firstNonEmpty(result.Message, "Step broke a rule"), StepID: result.StepID, Validation: result}
+	case "failed":
+		return nil, &RequestError{Code: "THREADIFY_STEP_FAILED", Message: firstNonEmpty(result.Message, "Step failed"), StepID: result.StepID, Validation: result}
+	default:
+		return nil, &RequestError{Code: "THREADIFY_VALIDATION_UNAVAILABLE", Message: firstNonEmpty(result.Message, "Validation unavailable"), StepID: result.StepID, Validation: result}
+	}
 }
 func (g *PermissionGrant) Cancel(ctx context.Context) (*WaitResult, error) {
 	if g == nil || g.thread == nil {
 		return nil, fmt.Errorf("PermissionGrant is nil")
 	}
-	response, err := g.thread.conn.correlatedRequest(ctx, map[string]any{FieldAction: ActionWaitFor, FieldThreadID: g.ThreadID, FieldStepName: g.StepName, "invocationId": g.InvocationID, "cancel": true}, 10*time.Second)
+	response, err := g.thread.conn.correlatedRequest(ctx, map[string]any{FieldAction: ActionCan, FieldThreadID: g.ThreadID, FieldStepName: g.StepName, "invocationId": g.InvocationID, "cancel": true}, 10*time.Second)
 	if err != nil {
 		return nil, err
 	}

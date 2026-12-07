@@ -180,8 +180,8 @@ func TestResumedThreadCancelClearsSharedGrant(t *testing.T) {
 	grants := make(chan *PermissionGrant, 1)
 	errs := make(chan error, 1)
 	before := len(mt.getSent())
-	go func() { g, err := resumed.WaitFor(context.Background(), "charge", nil); grants <- g; errs <- err }()
-	req := nextParityRequest(t, mt, "waitFor", before)
+	go func() { g, err := resumed.Can(context.Background(), "charge", nil); grants <- g; errs <- err }()
+	req := nextParityRequest(t, mt, "can", before)
 	parityReply(mt, req, map[string]any{"decision": "allowed", "invocationId": req["invocationId"]})
 	grant := <-grants
 	if err := <-errs; err != nil {
@@ -189,7 +189,7 @@ func TestResumedThreadCancelClearsSharedGrant(t *testing.T) {
 	}
 	before = len(mt.getSent())
 	go func() { _, err := grant.Cancel(context.Background()); errs <- err }()
-	req = nextParityRequest(t, mt, "waitFor", before)
+	req = nextParityRequest(t, mt, "can", before)
 	parityReply(mt, req, map[string]any{"decision": "cancelled", "invocationId": grant.InvocationID})
 	if err := <-errs; err != nil {
 		t.Fatal(err)

@@ -353,33 +353,30 @@ if err != nil { return err }
 if len(threads) == 0 { return fmt.Errorf("order thread not found") }
 thread, err := conn.Join(ctx, threadify.WithJoinThreadID(threads[0].ID), threadify.WithJoinRole("processor"))
 if err != nil { return err }
-paths, err := thread.Next(ctx) // Unranked possible Contract paths.
-if err != nil { return err }
-_ = paths
-eligibility, err := thread.Can(ctx, threadify.DecisionCandidate{Action: "charge"})
-if err != nil { return err }
-if !eligibility.Allowed { return fmt.Errorf("charge is not eligible: %s", eligibility.Reason) }
-advice, err := thread.Should(ctx, threadify.DecisionCandidate{Action: "charge"})
-if err != nil { return err }
-_ = advice // Advice never grants execution.
-grant, err := thread.WaitFor(ctx, "charge", &threadify.WaitOptions{Timeout: 15 * time.Second})
+// Looking forward: may this step run next? Runs the rulebook's `before` rules
+// with the data the step will carry, and reserves the step for this caller.
+grant, err := thread.Can(ctx, "charge", &threadify.CanOptions{
+    Context: map[string]any{"amount": 42}, Timeout: 15 * time.Second})
 if err != nil { return err }
 // Execute the permitted business operation here, or grant.Cancel(ctx) to release it.
 _ = grant
 result, err := thread.Step("charge").AddContext(map[string]any{"amount": 42}).Success(
     ctx, "charged", threadify.ReportOptions{WaitFor: true, Timeout: 15 * time.Second})
 if err != nil { return err }
-validation, err := thread.WaitForValidation(ctx, "charge", result.StepID, nil)
+
+// Looking back: wait until a step has happened and been judged correct (it
+// succeeded and every rule on it passed), from this service or another.
+if _, err := thread.WaitFor(ctx, "funds_settled", &threadify.WaitForOptions{Timeout: 30 * time.Second}); err != nil { return err }
+// Or wait on one exact event, e.g. after a report wait timed out.
+_, err = thread.WaitFor(ctx, "charge", &threadify.WaitForOptions{StepID: result.StepID})
 ```
 
-`WaitFor` now asks the Engine for permission for one invocation. The previous
-notification helper is `WaitForNotification`; a notification is not permission.
-`Can`, `Should`, and `Next` are read-only GraphQL decisions. `Next` returns
-multiple possible paths without ranking them; `Should` advises on one candidate.
-Only `WaitFor` makes the atomic execution claim.
-Cancelling a grant closes that invocation; it does not restore consumed fresh
-prerequisites. A fresh-prerequisite contract needs a new successful predecessor
-before another grant. The grant's invocation ID and default idempotency key accompany the next report
+`Can` returns `THREADIFY_PERMISSION_DENIED` when a rule says no. While a
+reservation is open, another caller's `Can` for the same step waits.
+`WaitFor` returns `THREADIFY_VALIDATION_VIOLATED`, `THREADIFY_STEP_FAILED` or
+`THREADIFY_VALIDATION_UNAVAILABLE` when the step isn't correct. The
+notification helper is `WaitForNotification`.
+The grant's invocation ID and default idempotency key accompany the next report
 of that step. Synchronous reports return the acknowledged `StepID` and the exact
 validation result. Violations, unavailable validation, duplicate synchronous
 reports, and mismatched responses return errors.

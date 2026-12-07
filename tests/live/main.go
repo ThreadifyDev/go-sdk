@@ -38,7 +38,7 @@ func connectAndResumeThread(ctx context.Context) (*threadify.Connection, *thread
 }
 
 func recordCharge(ctx context.Context, thread *threadify.ThreadInstance) (*threadify.StepResult, error) {
-	if _, err := thread.WaitFor(ctx, "charge", nil); err != nil {
+	if _, err := thread.Can(ctx, "charge", nil); err != nil {
 		return nil, err
 	}
 	result, err := thread.Step("charge").AddContext(map[string]any{"amount": 42}).Success(ctx, "charged", threadify.ReportOptions{WaitFor: true})
@@ -48,7 +48,7 @@ func recordCharge(ctx context.Context, thread *threadify.ThreadInstance) (*threa
 	if result.StepID == "" || result.Validation == nil || result.Validation.Decision != "passed" {
 		return nil, fmt.Errorf("missing validation result")
 	}
-	if _, err := thread.WaitForValidation(ctx, "charge", result.StepID, nil); err != nil {
+	if _, err := thread.WaitFor(ctx, "charge", &threadify.WaitForOptions{StepID: result.StepID}); err != nil {
 		return nil, err
 	}
 	return result, nil

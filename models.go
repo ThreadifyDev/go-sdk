@@ -234,9 +234,8 @@ type ThreadEndResponse struct {
 }
 
 type WaitOptions struct {
-	InvocationID string
-	Timeout      time.Duration
-	Statuses     []string
+	Timeout  time.Duration
+	Statuses []string
 }
 
 type NotificationData struct {

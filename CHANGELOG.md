@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed (breaking)
+
+* `ThreadInstance.Can(ctx, stepName, *CanOptions)` now asks permission before a side effect and returns a `*PermissionGrant`. It runs the rulebook's `before` rules with `CanOptions.Context` and, when allowed, reserves the step for this invocation until it's reported or `grant.Cancel` is called. This is what `WaitFor` used to do. The old read-only `Can(ctx, DecisionCandidate)` is gone.
+* `ThreadInstance.WaitFor(ctx, stepName, *WaitForOptions)` now looks back: it returns once the latest report of the step (or the exact `WaitForOptions.StepID` event) succeeded and every rule on it passed, and returns `THREADIFY_VALIDATION_VIOLATED`, the new `THREADIFY_STEP_FAILED`, or `THREADIFY_VALIDATION_UNAVAILABLE` otherwise.
+* `WaitOptions.InvocationID` is removed; use `CanOptions.InvocationID`.
+
+### Removed
+
+* `Should`, `Next`, `WaitForValidation`, `DecisionCandidate`, `CanDecision`, `ShouldDecision`, `NextDecision` and `NextPath`. Use `WaitFor` with `WaitForOptions{StepID: ...}` in place of `WaitForValidation`.
+
+Needs an Engine that supports the `can` action and looking-back `waitFor`.
+
 ## [0.5.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.4.0...v0.5.0) (2026-12-05)
 
 ### Added
