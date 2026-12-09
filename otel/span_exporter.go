@@ -2,6 +2,8 @@ package otel
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -9,9 +11,77 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 
 	threadify "github.com/ThreadifyDev/go-sdk"
 )
+
+// MarkOptions configures optional Threadify attributes set by Mark on an OpenTelemetry span.
+type MarkOptions struct {
+	ThreadKey string
+	Context   map[string]any
+}
+
+// Mark annotates an OpenTelemetry span as a Threadify step (`threadify.step_name`),
+// optionally attaching `threadify.thread_key` and `threadify.context.<k>` attributes.
+// Marked spans appear in Connectors -> OpenTelemetry ticked by default.
+//
+// It returns an error, and sets nothing, when stepName is empty or a ThreadKey is
+// blank or longer than 1024 bytes, like the JavaScript and Python helpers. An
+// empty ThreadKey means none. A nil span is a no-op.
+func Mark(span trace.Span, stepName string, opts ...MarkOptions) error {
+	if span == nil {
+		return nil
+	}
+	step := strings.TrimSpace(stepName)
+	if step == "" {
+		return errors.New("stepName must be a non-empty string")
+	}
+	attrs := []attribute.KeyValue{attribute.String("threadify.step_name", step)}
+	for _, opt := range opts {
+		if opt.ThreadKey != "" {
+			tk := strings.TrimSpace(opt.ThreadKey)
+			if tk == "" {
+				return errors.New("threadKey must be a non-empty string")
+			}
+			if len(tk) > 1024 {
+				return errors.New("threadKey must be at most 1024 UTF-8 bytes")
+			}
+			attrs = append(attrs, attribute.String("threadify.thread_key", tk))
+		}
+		for k, v := range opt.Context {
+			key := strings.TrimSpace(k)
+			if key == "" || v == nil {
+				continue
+			}
+			attrs = append(attrs, anyToAttribute("threadify.context."+key, v))
+		}
+	}
+	span.SetAttributes(attrs...)
+	return nil
+}
+
+func anyToAttribute(key string, val any) attribute.KeyValue {
+	switch v := val.(type) {
+	case string:
+		return attribute.String(key, v)
+	case bool:
+		return attribute.Bool(key, v)
+	case int:
+		return attribute.Int(key, v)
+	case int64:
+		return attribute.Int64(key, v)
+	case float64:
+		return attribute.Float64(key, v)
+	case []string:
+		return attribute.StringSlice(key, v)
+	default:
+		if raw, err := json.Marshal(v); err == nil {
+			return attribute.String(key, string(raw))
+		}
+		return attribute.String(key, fmt.Sprint(v))
+	}
+}
 
 type cachedThreadEntry struct {
 	thread *threadify.ThreadInstance

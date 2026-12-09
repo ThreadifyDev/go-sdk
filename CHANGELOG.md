@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+* `otel.Mark(span, stepName, ...MarkOptions) error` marks an OpenTelemetry span as a Threadify step (`threadify.step_name`, optional `threadify.thread_key` and `threadify.context.*`). Marked spans are captured without ticking them in Connectors -> OpenTelemetry. It returns an error and sets nothing when the step name is empty or the thread key is blank or over 1024 bytes.
+
 ### Changed (breaking)
 
 * `ThreadInstance.Can(ctx, stepName, *CanOptions)` now asks permission before a side effect and returns a `*PermissionGrant`. It runs the rulebook's `before` rules with `CanOptions.Context` and, when allowed, reserves the step for this invocation until it's reported or `grant.Cancel` is called. This is what `WaitFor` used to do. The old read-only `Can(ctx, DecisionCandidate)` is gone.

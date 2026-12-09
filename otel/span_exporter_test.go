@@ -1,8 +1,10 @@
 package otel
 
 import (
+	"context"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"strings"
 	"testing"
@@ -87,5 +89,71 @@ func TestThreadKeySelection(t *testing.T) {
 	}
 	if !attrBool([]attribute.KeyValue{attribute.Bool("threadify.run.complete", true)}, "threadify.run.complete") {
 		t.Fatal("boolean completion marker ignored")
+	}
+}
+
+func TestMarkHelper(t *testing.T) {
+	// Nil span is a safe no-op.
+	if err := Mark(nil, "noop"); err != nil {
+		t.Fatal(err)
+	}
+
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+
+	_, span := tp.Tracer("test").Start(context.Background(), "http.post")
+	// Invalid input returns an error and sets nothing.
+	if err := Mark(span, "   "); err == nil {
+		t.Fatal("empty step name accepted")
+	}
+	if err := Mark(span, "ok", MarkOptions{ThreadKey: "  "}); err == nil {
+		t.Fatal("blank thread key accepted")
+	}
+	if err := Mark(span, "ok", MarkOptions{ThreadKey: strings.Repeat("k", 1025)}); err == nil {
+		t.Fatal("thread key over 1024 bytes accepted")
+	}
+	if err := Mark(span, "charge_card", MarkOptions{
+		ThreadKey: "order:42",
+		Context: map[string]any{
+			"amount":   50,
+			"currency": "USD",
+			"retry":    false,
+			"meta":     map[string]string{"gateway": "stripe"},
+			"ignored":  nil,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	span.End()
+
+	ended := recorder.Ended()
+	if len(ended) != 1 {
+		t.Fatalf("expected 1 span, got %d", len(ended))
+	}
+	got := map[string]any{}
+	for _, kv := range ended[0].Attributes() {
+		got[string(kv.Key)] = kv.Value.AsInterface()
+	}
+	if got["threadify.step_name"] != "charge_card" {
+		t.Fatalf("step_name = %v", got["threadify.step_name"])
+	}
+	if got["threadify.thread_key"] != "order:42" {
+		t.Fatalf("thread_key = %v", got["threadify.thread_key"])
+	}
+	if got["threadify.context.amount"] != int64(50) {
+		t.Fatalf("amount = %v", got["threadify.context.amount"])
+	}
+	if got["threadify.context.currency"] != "USD" {
+		t.Fatalf("currency = %v", got["threadify.context.currency"])
+	}
+	if got["threadify.context.retry"] != false {
+		t.Fatalf("retry = %v", got["threadify.context.retry"])
+	}
+	if got["threadify.context.meta"] != `{"gateway":"stripe"}` {
+		t.Fatalf("meta = %v", got["threadify.context.meta"])
+	}
+	if _, exists := got["threadify.context.ignored"]; exists {
+		t.Fatal("nil context value should be skipped")
 	}
 }
