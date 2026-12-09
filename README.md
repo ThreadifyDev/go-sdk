@@ -247,8 +247,7 @@ git push origin v0.3.0
 ```
 
 Pushing a `v*` tag triggers the release workflow, which:
-- runs the root SDK test suite
-- runs the `otel` sub-module test suite
+- runs the SDK test suite
 - creates a GitHub Release for that tag
 
 ### Manual Version Access
@@ -260,70 +259,7 @@ fmt.Println("Threadify Go SDK Version:", threadify.Version)
 
 ## OpenTelemetry Integration
 
-Because Go is statically typed, the OpenTelemetry integration requires its own sub-module to avoid bloating the core SDK for users who do not use OpenTelemetry.
-
-**Install:**
-
-```bash
-go get github.com/ThreadifyDev/go-sdk/otel
-```
-
-**Usage:**
-
-```go
-import (
-    "go.opentelemetry.io/otel"
-    sdktrace "go.opentelemetry.io/otel/sdk/trace"
-
-    threadify "github.com/ThreadifyDev/go-sdk"
-    threadifyotel "github.com/ThreadifyDev/go-sdk/otel"
-)
-
-conn, _ := threadify.Connect(ctx, "https://threadify.example.com", "api-key")
-
-exporter := threadifyotel.NewSpanExporter(conn, threadifyotel.SpanExporterOptions{
-    Refs:    []string{"rider.id"},
-    Filters: []string{"invoke_llm", "adk.before*", "llm.*"},
-})
-
-provider := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exporter))
-otel.SetTracerProvider(provider)
-```
-
-Set `threadify.thread_key` on spans (or resource attributes) to use the same
-per-team application identity as `conn.Thread`. `workflow.run_id` is the
-fallback when `UseWorkflowRunID` is nil or true. `threadify.thread_token`
-(signed invitation token for cross-team/external span joining) takes highest
-precedence, followed by same-team `threadify.thread_id` (fails with
-`invite_required` across teams). `threadify.label`, `threadify.contract`,
-`threadify.role`, `threadify.service`, and `threadify.tags` supply creation
-defaults. Prefer initializing contracted sessions with `conn.Thread` before
-spans are exported; subsequent spans only need `threadify.thread_key`.
-
-```go
-ctx, span := otel.Tracer("agent").Start(ctx, "tool_call", trace.WithAttributes(
-    attribute.String("threadify.thread_key", sessionID),
-    attribute.String("threadify.ref.customerId", customerID),
-))
-// Perform the tool call, then finish this span.
-span.End()
-```
-
-This span example also imports `go.opentelemetry.io/otel/attribute` and
-`go.opentelemetry.io/otel/trace`. Keyed threads remain active across traces and
-requests. An explicit boolean `threadify.run.complete` closes a free-form keyed
-thread after every span in the export batch has been recorded. Contracts control
-their own completion. Without any application key or direct thread ID, the
-exporter uses trace-ID correlation and completes a free-form thread after its root
-span. This internal fallback retains the legacy creation operation to preserve the
-Engine's separate trace-ID namespace; it does not turn trace IDs into application
-keys. Resolution, reference, step, and completion errors are returned to the caller.
-
-**Filter patterns:**
-
-- `"invoke_llm"` — exact match
-- `"adk.before*"` — prefix wildcard, drops any span starting with `adk.before`
-- `"llm.*"` — prefix wildcard, drops any span starting with `llm.`
+OpenTelemetry ingestion is handled by the standalone [`threadify-otel`](https://docs.threadify.dev/opentelemetry) collector binary (`threadify otel install`). Set `threadify.step_name` and optional `threadify.thread_key` attributes on spans using the standard OpenTelemetry SDK and point your OTLP exporter at `threadify-otel`.
 
 ## Testing
 
@@ -390,13 +326,6 @@ validation before retrying. Writes are not automatically retried. Default wait
 time is 10 seconds, maximum 5 minutes, bounded by the caller's context. Ordinary
 requests continue to use `WithRequestTimeout`.
 
-The OTEL exporter writes original span and span-event timestamps to the event
-fields and adds `otel_trace_id`/`otel_span_id` refs. `SpanExporterOptions.RefsMap`
-renames selected attributes into refs; `Refs` still copies named attributes.
 `ThreadStep.RecordedTimes(start, end)` also supports delayed direct events.
 
-CI runs race tests for both the root and OTEL modules. Release tags must match
-`VERSION`: `v0.4.0` for the root module and `otel/v0.4.0` for the separate OTEL
-module. Both use the existing release workflow; ordinary branch pushes do not
-publish releases. Before tagging, update the OTEL module's root dependency to the
-published root version; local tests use its existing `replace` directive.
+CI runs race tests for the module. Release tags must match `VERSION` (e.g. `v0.4.0`).
