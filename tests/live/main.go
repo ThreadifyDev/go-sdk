@@ -1,4 +1,4 @@
-// Cross-language contract participant, invoked by the Engine E2E harness.
+// Cross-language rulebook participant, invoked by the Engine E2E harness.
 package main
 
 import (
@@ -30,9 +30,9 @@ func connectAndResumeThread(ctx context.Context) (*threadify.Connection, *thread
 		_ = conn.Close()
 		return nil, nil, fmt.Errorf("thread key resolved a different thread")
 	}
-	if thread.ContractName == "" || thread.ContractVersion < 1 {
+	if thread.RulebookName == "" || thread.RulebookVersion < 1 {
 		_ = conn.Close()
-		return nil, nil, fmt.Errorf("resume lost pinned contract metadata")
+		return nil, nil, fmt.Errorf("resume lost pinned rulebook metadata")
 	}
 	return conn, thread, nil
 }

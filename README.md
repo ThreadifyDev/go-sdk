@@ -33,7 +33,7 @@ func main() {
     // Use the application's order ID, stable across requests and workers.
     thread, err := conn.Thread(ctx, "order:ORD-123", threadify.ThreadOptions{
         Label: "Order processing",
-        Contract: "order_flow",
+        Rulebook: "order_flow",
         Refs: map[string]string{"customerId": "CUSTOMER-42"},
     })
     if err != nil { log.Fatal(err) }
@@ -49,6 +49,36 @@ The Engine URL is required: Threadify is self-hosted, so there is no default
 Engine. Use the URL from **Settings → Engine**. The SDK derives the WebSocket and
 GraphQL paths from it, keeping any reverse-proxy prefix. `Create(&Config{...})`
 needs `EngineURL` too.
+
+To use native gRPC, select it explicitly:
+
+```go
+conn, err := threadify.Connect(ctx, "https://threadify.example.com", apiKey,
+    threadify.WithGRPC(),
+)
+```
+
+`WithTransport("grpc")` and `Config{Transport: "grpc"}` select the same transport.
+WebSocket remains the default during migration. A failed gRPC connection never
+falls back or replays an operation automatically. Thread, step, permission and
+wait methods keep their existing API; archived reads still use GraphQL.
+
+The Engine ingress must support native HTTP/2 gRPC at
+`/threadify.v1.ThreadifyService/*` under the supplied URL prefix. `https://` uses
+verified TLS; an explicit `http://` URL uses cleartext HTTP/2. Native connections
+open a server stream for notifications, and acknowledge them using unary calls.
+Caller deadlines and cancellation apply to individual RPCs.
+
+Sessions belong to the Engine that accepted `Connect`. Use a URL pinned to one
+Engine instance, or ingress routing that preserves that session's mapping using
+`x-threadify-session`; ordinary round-robin request routing is unsupported.
+If the session or delivery stream fails, reconnect explicitly and inspect any
+uncertain operation before retrying it.
+
+Generated protobuf messages are included in SDK releases. Maintainers can run
+`make proto` or `make check-proto` with `protoc-gen-go v1.36.12` and the canonical
+`proto/threadify/v1/sdk.proto` from the Engine checkout. For a separate checkout,
+pass its schema path to `bash scripts/generate-proto.sh [--check] /path/to/sdk.proto`.
 
 Ordinary SDK requests have a 1-second timeout by default, so callers can use
 `context.Background()` without creating a deadline for every operation. Caller
@@ -75,7 +105,7 @@ not need to persist the ID or retain a handle across requests.
 // Initialization: options supply creation defaults.
 thread, err := conn.Thread(ctx, "session:SESSION-123", threadify.ThreadOptions{
     Label: "Agent session",
-    Contract: "agent_contract",
+    Rulebook: "agent_rulebook",
     Refs: map[string]string{"customerId": "CUSTOMER-42"},
     Tags: []string{"agent"},
 })
@@ -87,14 +117,14 @@ if err != nil { log.Fatal(err) }
 _, err = thread.Step("tool_call").AddContext(map[string]any{"tool": "search"}).Success(ctx)
 ```
 
-Existing threads return their stored contract and pinned version, label, refs, and
-tags. Omitting the contract on resume is expected. Repeating the same contract is
-allowed and keeps the pinned version; a conflicting contract returns an error.
+Existing threads return their stored rulebook and pinned version, label, refs, and
+tags. Omitting the rulebook on resume is expected. Repeating the same rulebook is
+allowed and keeps the pinned version; a conflicting rulebook returns an error.
 Creation options do not overwrite existing metadata; use `AddRefs` for reference
-updates. `ThreadInstance` exposes `ThreadKey`, `Label`, `ContractName`,
-`ContractVersion`, `ContractID`, `Refs`, and `Tags` from the response.
+updates. `ThreadInstance` exposes `ThreadKey`, `Label`, `RulebookName`,
+`RulebookVersion`, `RulebookID`, `Refs`, and `Tags` from the response.
 
-An unknown key with no options creates a free-form thread. Initialize contracted
+An unknown key with no options creates a free-form thread. Initialize rulebook-bound
 sessions before workers or exporters report their first steps. Closed threads
 reject resolution and writes; keys stay bound to the original thread. A new
 process needs a new key. Keys are trimmed, non-empty UTF-8 strings limited to
@@ -211,11 +241,11 @@ including any proxy prefix) and API key, then these options:
 `ThreadOptions` contains optional creation defaults:
 
 - `Label string`: Display label; never used as identity.
-- `Contract string`: Contract name, resolved and pinned at creation.
+- `Rulebook string`: Rulebook name, resolved and pinned at creation.
 - `Refs map[string]string`: Initial searchable references.
 - `Tags []string`: Initial tags.
 - `ServiceName string`: Override the connection service.
-- `Role string`: Role used when creating a contract thread.
+- `Role string`: Role used when creating a rulebook thread.
 
 Omit the entire options value when resuming with an existing key.
 
@@ -276,7 +306,7 @@ go test -v ./...
 ```
 
 
-## Contract coordination (0.4)
+## Rulebook coordination (0.4)
 
 ```go
 conn, err := threadify.Connect(ctx, "https://threadify.example.com", apiKey,

@@ -33,22 +33,22 @@ func resolveTestThread(t *testing.T, conn *Connection, mt *mockTransport, key st
 func TestThreadCreateAndResumeStoredMetadata(t *testing.T) {
 	conn, mt := newTestConnection(t)
 	defer conn.Close()
-	response := map[string]any{"threadId": "thread-1", "threadKey": "session:42", "label": "Agent session", "contractId": "contract-7", "contractName": "agent", "contractVersion": 3, "refs": map[string]string{"customerId": "customer-42"}, "tags": []string{"agent"}, "role": "runner", "accessLevel": "internal"}
-	first := resolveTestThread(t, conn, mt, " session:42 ", response, ThreadOptions{Label: "Agent session", Contract: "agent", Refs: map[string]string{"customerId": "customer-42"}, Tags: []string{"agent"}, Role: "runner"})
+	response := map[string]any{"threadId": "thread-1", "threadKey": "session:42", "label": "Agent session", "rulebookId": "rulebook-7", "rulebookName": "agent", "rulebookVersion": 3, "refs": map[string]string{"customerId": "customer-42"}, "tags": []string{"agent"}, "role": "runner", "accessLevel": "internal"}
+	first := resolveTestThread(t, conn, mt, " session:42 ", response, ThreadOptions{Label: "Agent session", Rulebook: "agent", Refs: map[string]string{"customerId": "customer-42"}, Tags: []string{"agent"}, Role: "runner"})
 	requests := mt.getSent()
 	create := requests[len(requests)-1]
-	if create["threadKey"] != "session:42" || create["contractName"] != "agent" || create["label"] != "Agent session" || create["serviceName"] != "test-service" || create["requestId"] == "" {
+	if create["threadKey"] != "session:42" || create["rulebookName"] != "agent" || create["label"] != "Agent session" || create["serviceName"] != "test-service" || create["requestId"] == "" {
 		t.Fatalf("wrong creation envelope: %+v", create)
 	}
 	resumed := resolveTestThread(t, conn, mt, "session:42", response)
 	requests = mt.getSent()
 	resume := requests[len(requests)-1]
-	for _, field := range []string{"contractName", "label", "refs", "tags", "role"} {
+	for _, field := range []string{"rulebookName", "label", "refs", "tags", "role"} {
 		if _, ok := resume[field]; ok {
 			t.Fatalf("key-only resume sends creation field %s", field)
 		}
 	}
-	if resumed.ContractID != "contract-7" || resumed.ContractName != "agent" || resumed.ContractVersion != 3 || resumed.Label != "Agent session" || resumed.Refs["customerId"] != "customer-42" || len(resumed.Tags) != 1 {
+	if resumed.RulebookID != "rulebook-7" || resumed.RulebookName != "agent" || resumed.RulebookVersion != 3 || resumed.Label != "Agent session" || resumed.Refs["customerId"] != "customer-42" || len(resumed.Tags) != 1 {
 		t.Fatalf("lost stored metadata: %+v", resumed)
 	}
 	if resumed == first || resumed.runtime() != first.runtime() {
@@ -149,7 +149,7 @@ func TestThreadRejectsClosedConflictingAndMalformedResponses(t *testing.T) {
 		want     string
 	}{
 		{"closed", map[string]any{"status": "error", "message": "thread is closed"}, "closed"},
-		{"contract conflict", map[string]any{"status": "error", "message": "contract conflicts with stored contract"}, "contract conflicts"},
+		{"rulebook conflict", map[string]any{"status": "error", "message": "rulebook conflicts with stored rulebook"}, "rulebook conflicts"},
 		{"wrong key", map[string]any{"threadId": "thread-1", "threadKey": "other"}, "invalid thread identity"},
 		{"missing ID", map[string]any{"threadKey": "session"}, "invalid thread identity"},
 	} {
@@ -158,7 +158,7 @@ func TestThreadRejectsClosedConflictingAndMalformedResponses(t *testing.T) {
 			defer conn.Close()
 			errs := make(chan error, 1)
 			go func() {
-				_, err := conn.Thread(context.Background(), "session", ThreadOptions{Contract: "agent"})
+				_, err := conn.Thread(context.Background(), "session", ThreadOptions{Rulebook: "agent"})
 				errs <- err
 			}()
 			req := nextParityRequest(t, mt, "thread", 0)

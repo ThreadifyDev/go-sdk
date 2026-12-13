@@ -15,10 +15,10 @@ type ThreadInstance struct {
 	ThreadID        string
 	ThreadKey       string
 	Label           string
-	ContractName    string
-	ContractVersion int
+	RulebookName    string
+	RulebookVersion int
 	shared          *ThreadInstance
-	ContractID      string
+	RulebookID      string
 	Role            string
 	AccessLevel     string
 	Refs            map[string]string
@@ -42,11 +42,11 @@ type pendingWait struct {
 	statuses []string
 }
 
-func newThreadInstance(conn *Connection, threadID, contractID, role, accessLevel string, refs map[string]string) *ThreadInstance {
+func newThreadInstance(conn *Connection, threadID, rulebookID, role, accessLevel string, refs map[string]string) *ThreadInstance {
 	return &ThreadInstance{
 		conn:        conn,
 		ThreadID:    threadID,
-		ContractID:  contractID,
+		RulebookID:  rulebookID,
 		Role:        role,
 		AccessLevel: accessLevel,
 		Refs:        refs,
@@ -146,6 +146,9 @@ func (t *ThreadInstance) WaitForNotification(ctx context.Context, stepName strin
 	if err := requireNonEmpty("stepName", stepName); err != nil {
 		return nil, err
 	}
+	if t.conn == nil || !t.conn.IsConnected() {
+		return nil, fmt.Errorf("Threadify connection closed while waiting for notification")
+	}
 
 	timeout := defaultWaitTimeout
 	var statuses []string
@@ -167,6 +170,10 @@ func (t *ThreadInstance) WaitForNotification(ctx context.Context, stepName strin
 	t.runtime().pendingWaits.Store(stepName, pw)
 
 	select {
+	case <-t.conn.stopCh:
+		cancel()
+		t.runtime().pendingWaits.Delete(stepName)
+		return nil, fmt.Errorf("Threadify connection closed while waiting for notification")
 	case <-waitCtx.Done():
 		cancel()
 		t.runtime().pendingWaits.Delete(stepName)
@@ -239,7 +246,7 @@ func (t *ThreadInstance) LinkThread(ctx context.Context, threadID, relationship 
 	return t.AddRefs(ctx, map[string]string{refKey: threadID})
 }
 
-// Cancel marks the thread as cancelled (for non-contract threads)
+// Cancel marks the thread as cancelled (for free-form threads)
 func (t *ThreadInstance) Cancel(ctx context.Context, reason ...string) (*ThreadEndResponse, error) {
 	if t == nil {
 		return nil, fmt.Errorf("ThreadInstance is nil")
@@ -251,7 +258,7 @@ func (t *ThreadInstance) Cancel(ctx context.Context, reason ...string) (*ThreadE
 	return t.endThread(ctx, StatusCancelled, reasonStr)
 }
 
-// Complete marks the thread as completed (for non-contract threads)
+// Complete marks the thread as completed (for free-form threads)
 func (t *ThreadInstance) Complete(ctx context.Context, reason ...string) (*ThreadEndResponse, error) {
 	if t == nil {
 		return nil, fmt.Errorf("ThreadInstance is nil")

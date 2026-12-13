@@ -40,9 +40,9 @@ const (
 const (
 	threadFields = `
 		id
-		contractId
-		contractName
-		contractVersion
+		rulebookId
+		rulebookName
+		rulebookVersion
 		ownerId
 		companyId
 		status
@@ -345,9 +345,9 @@ func (d *DataRetriever) GetThreadChain(ctx context.Context, rootID string, maxDe
 
 type ArchivedThread struct {
 	ID              string
-	ContractID      string
-	ContractName    string
-	ContractVersion string
+	RulebookID      string
+	RulebookName    string
+	RulebookVersion string
 	OwnerID         string
 	CompanyID       string
 	Status          string
@@ -368,9 +368,9 @@ func newArchivedThread(data map[string]any, client *GraphQLClient) *ArchivedThre
 
 	return &ArchivedThread{
 		ID:              asString(data["id"]),
-		ContractID:      asString(data["contractId"]),
-		ContractName:    asString(data["contractName"]),
-		ContractVersion: asString(data["contractVersion"]),
+		RulebookID:      asString(data["rulebookId"]),
+		RulebookName:    asString(data["rulebookName"]),
+		RulebookVersion: asString(data["rulebookVersion"]),
 		OwnerID:         asString(data["ownerId"]),
 		CompanyID:       asString(data["companyId"]),
 		Status:          asString(data["status"]),

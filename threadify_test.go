@@ -127,7 +127,7 @@ func TestConnect_RequiresEngineURL(t *testing.T) {
 	}
 }
 
-func TestConnection_Start_NonContract(t *testing.T) {
+func TestConnection_Start_NonRulebook(t *testing.T) {
 	conn, mt := newTestConnection(t)
 	defer func() { _ = conn.Close() }()
 
@@ -149,7 +149,7 @@ func TestConnection_Start_NonContract(t *testing.T) {
 	}
 }
 
-func TestConnection_Start_WithContract(t *testing.T) {
+func TestConnection_Start_WithRulebook(t *testing.T) {
 	conn, mt := newTestConnection(t)
 	defer func() { _ = conn.Close() }()
 
@@ -160,7 +160,7 @@ func TestConnection_Start_WithContract(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	thread, err := conn.Start(ctx, "", WithContract("order_flow"), WithService("merchant-service"))
+	thread, err := conn.Start(ctx, "", WithRulebook("order_flow"), WithService("merchant-service"))
 	if err != nil {
 		t.Fatalf("Start() error: %v", err)
 	}
@@ -169,12 +169,12 @@ func TestConnection_Start_WithContract(t *testing.T) {
 		t.Errorf("expected threadId 'thread-456', got %q", thread.ThreadID)
 	}
 
-	// Verify the sent message includes contract and role.
+	// Verify the sent message includes rulebook and role.
 	sent := mt.getSent()
 	// The last sent message should be the startThread.
 	startMsg := sent[len(sent)-1]
-	if startMsg["contractName"] != "order_flow" {
-		t.Errorf("expected contractName 'order_flow', got %v", startMsg["contractName"])
+	if startMsg["rulebookName"] != "order_flow" {
+		t.Errorf("expected rulebookName 'order_flow', got %v", startMsg["rulebookName"])
 	}
 	// Role should be derived from serviceName: "merchant-service" → "merchant"
 	if startMsg["role"] != "merchant" {
@@ -182,7 +182,7 @@ func TestConnection_Start_WithContract(t *testing.T) {
 	}
 }
 
-func TestConnection_Start_WithOptionalContractOption(t *testing.T) {
+func TestConnection_Start_WithOptionalRulebookOption(t *testing.T) {
 	conn, mt := newTestConnection(t)
 	defer func() { _ = conn.Close() }()
 
@@ -193,7 +193,7 @@ func TestConnection_Start_WithOptionalContractOption(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	thread, err := conn.Start(ctx, "Order Processing Label", WithContract("order_flow"), WithService("merchant-service"))
+	thread, err := conn.Start(ctx, "Order Processing Label", WithRulebook("order_flow"), WithService("merchant-service"))
 	if err != nil {
 		t.Fatalf("Start() error: %v", err)
 	}
@@ -204,8 +204,8 @@ func TestConnection_Start_WithOptionalContractOption(t *testing.T) {
 
 	sent := mt.getSent()
 	startMsg := sent[len(sent)-1]
-	if startMsg["contractName"] != "order_flow" {
-		t.Errorf("expected contractName 'order_flow', got %v", startMsg["contractName"])
+	if startMsg["rulebookName"] != "order_flow" {
+		t.Errorf("expected rulebookName 'order_flow', got %v", startMsg["rulebookName"])
 	}
 	refs, ok := startMsg["refs"].(map[string]any)
 	if !ok {
@@ -228,7 +228,7 @@ func TestConnection_Start_PopulatesThreadRefs(t *testing.T) {
 
 	ctx := context.Background()
 	thread, err := conn.Start(ctx, "Order Processing Label",
-		WithContract("order_flow"),
+		WithRulebook("order_flow"),
 		WithRefs(map[string]any{
 			"orderId": "ORD-123",
 			"attempt": 2,
@@ -268,11 +268,11 @@ func TestConnection_Start_OptionsOnly(t *testing.T) {
 
 	sent := mt.getSent()
 	startMsg := sent[len(sent)-1]
-	if _, ok := startMsg["contractName"]; ok {
-		t.Errorf("did not expect contractName in start message, got %v", startMsg["contractName"])
+	if _, ok := startMsg["rulebookName"]; ok {
+		t.Errorf("did not expect rulebookName in start message, got %v", startMsg["rulebookName"])
 	}
 	if _, ok := startMsg["role"]; ok {
-		t.Errorf("did not expect role in start message without contract, got %v", startMsg["role"])
+		t.Errorf("did not expect role in start message without rulebook, got %v", startMsg["role"])
 	}
 }
 
@@ -318,7 +318,7 @@ func TestConnection_Join_DirectJoin(t *testing.T) {
 		"status":     "success",
 		"threadId":   "thread-789",
 		"role":       "logistics",
-		"contractId": "contract-001",
+		"rulebookId": "rulebook-001",
 		"refs": map[string]any{
 			"orderId": "ORD-123",
 		},
@@ -520,12 +520,12 @@ func TestConnection_EventParsing(t *testing.T) {
 		wantSource string
 		wantType   string
 	}{
-		{"step.success", "execution", "success"},
-		{"step.failed", "execution", "failed"},
-		{"rule.violated", "validation", "violated"},
-		{"rule.passed", "validation", "passed"},
-		{"step.*", "execution", "*"},
-		{"rule.*", "validation", "*"},
+		{"step.success", "step", "success"},
+		{"step.failed", "step", "failed"},
+		{"rule.violated", "rule", "violated"},
+		{"rule.passed", "rule", "passed"},
+		{"step.*", "step", "*"},
+		{"rule.*", "rule", "*"},
 		{"*", "*", "*"},
 	}
 
@@ -623,7 +623,7 @@ func TestSameElements(t *testing.T) {
 }
 
 func TestConnection_Subscribe_Unsubscribe(t *testing.T) {
-	conn, _ := newTestConnection(t)
+	conn, transport := newTestConnection(t)
 	defer func() { _ = conn.Close() }()
 
 	ctx := context.Background()
@@ -632,6 +632,16 @@ func TestConnection_Subscribe_Unsubscribe(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Subscribe() error: %v", err)
+	}
+	sent := transport.getSent()
+	var filter []string
+	for _, message := range sent {
+		if message[FieldAction] == ActionSubscribe {
+			filter, _ = message[FieldEventTypes].([]string)
+		}
+	}
+	if !sameElements(filter, []string{"step.success"}) {
+		t.Fatalf("Engine subscription filter = %#v", sent)
 	}
 
 	// Verify handler is registered.
@@ -718,10 +728,23 @@ func TestConnection_Subscribe_AcceptsRulebookThreadEventSpelling(t *testing.T) {
 		t.Errorf("expected handler called once, got %d", called)
 	}
 
-	if err := conn.Unsubscribe(ctx, "$thread.completed", "global"); err != nil {
+	if err := conn.Unsubscribe(ctx, "$thread.completed", ""); err != nil {
 		t.Fatalf("Unsubscribe() error: %v", err)
 	}
 	if _, ok := conn.notificationHandlers.Load("thread.completed:global"); ok {
 		t.Error(`Unsubscribe("$thread.completed") should remove the handler`)
+	}
+}
+
+func TestConnection_GlobalStepNotification(t *testing.T) {
+	conn, _ := newTestConnection(t)
+	defer func() { _ = conn.Close() }()
+	called := 0
+	if err := conn.Subscribe(context.Background(), "step.success", "", func(*Notification) { called++ }); err != nil {
+		t.Fatal(err)
+	}
+	conn.handleNotification(map[string]any{"notificationId": "global-step", "threadId": "thread", "stepName": "arbitrary", "source": "step", "notificationType": "step.success"}, "ack-token")
+	if called != 1 {
+		t.Fatalf("global handler calls = %d", called)
 	}
 }

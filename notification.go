@@ -10,7 +10,7 @@ type Notification struct {
 	ThreadID         string
 	StepID           string
 	StepName         string
-	ContractName     string
+	RulebookName     string
 	Status           string // "passed", "violated", "none"
 	StepStatus       string // "success", "failed", "error"
 	Severity         string // "info", "warning", "critical"
@@ -40,7 +40,7 @@ func NewNotification(data map[string]any, conn *Connection, ackToken string) *No
 		ThreadID:         asString(data[FieldThreadID]),
 		StepID:           asString(data[FieldStepID]),
 		StepName:         asString(data[FieldStepName]),
-		ContractName:     asString(data[FieldContractName]),
+		RulebookName:     asString(data[FieldRulebookName]),
 		Status:           asString(data[FieldStatus]),
 		StepStatus:       asString(data[FieldStepStatus]),
 		Severity:         asString(data[FieldSeverity]),
@@ -118,7 +118,7 @@ func (n *Notification) ToMap() map[string]any {
 		FieldThreadID:       n.ThreadID,
 		FieldStepID:         n.StepID,
 		FieldStepName:       n.StepName,
-		FieldContractName:   n.ContractName,
+		FieldRulebookName:   n.RulebookName,
 		FieldStatus:         n.Status,
 		FieldStepStatus:     n.StepStatus,
 		FieldSeverity:       n.Severity,

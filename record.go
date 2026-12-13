@@ -19,10 +19,10 @@ const closeQuietPeriod = 5 * time.Millisecond
 const CodeUnsupportedEngine = "THREADIFY_UNSUPPORTED_ENGINE"
 
 // RecordThreadOptions are creation defaults for Record. Resuming an existing
-// thread keeps its stored metadata; a conflicting contract is rejected.
+// thread keeps its stored metadata; a conflicting rulebook is rejected.
 type RecordThreadOptions struct {
 	Label    string
-	Contract string
+	Rulebook string
 	Role     string
 	Refs     map[string]string
 	Tags     []string
@@ -117,8 +117,8 @@ func (c *Connection) Record(ctx context.Context, threadKey, stepName string, opt
 	if opts.Thread.Label != "" {
 		thread["label"] = opts.Thread.Label
 	}
-	if opts.Thread.Contract != "" {
-		thread[FieldContractName] = opts.Thread.Contract
+	if opts.Thread.Rulebook != "" {
+		thread[FieldRulebookName] = opts.Thread.Rulebook
 	}
 	if opts.Thread.Role != "" {
 		thread[FieldRole] = opts.Thread.Role
@@ -198,8 +198,11 @@ func (c *Connection) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		return fmt.Errorf("context is required")
 	}
+	if c.jobRunner != nil && c.jobRunner.hasJobs() {
+		c.jobRunner.drain(ctx)
+	}
 	c.drain(ctx)
-	return c.closeNow()
+	return c.closeNowContext(ctx)
 }
 
 func (c *Connection) drain(ctx context.Context) {

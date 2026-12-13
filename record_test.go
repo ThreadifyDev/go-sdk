@@ -112,7 +112,7 @@ func TestRecordSendsThreadKeyAndStepInOneMessage(t *testing.T) {
 	result, err := conn.Record(context.Background(), " minion-focus:start ", "start", RecordOptions{
 		Context: map[string]any{"durationMs": 12, "ok": true},
 		Message: "done",
-		Thread:  RecordThreadOptions{Label: "minion-focus start", Contract: "focus:2", Role: "runner", Refs: map[string]string{"user": "u1"}, Tags: []string{"cli"}},
+		Thread:  RecordThreadOptions{Label: "minion-focus start", Rulebook: "focus:2", Role: "runner", Refs: map[string]string{"user": "u1"}, Tags: []string{"cli"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestRecordSendsThreadKeyAndStepInOneMessage(t *testing.T) {
 	if asMap(q[FieldMetadata])["message"] != "done" {
 		t.Fatalf("metadata %v", q[FieldMetadata])
 	}
-	wantThread := map[string]any{"label": "minion-focus start", FieldContractName: "focus:2", FieldRole: "runner", FieldRefs: map[string]string{"user": "u1"}, FieldTags: []string{"cli"}}
+	wantThread := map[string]any{"label": "minion-focus start", FieldRulebookName: "focus:2", FieldRole: "runner", FieldRefs: map[string]string{"user": "u1"}, FieldTags: []string{"cli"}}
 	if !reflect.DeepEqual(q["thread"], wantThread) {
 		t.Fatalf("thread options %v", q["thread"])
 	}

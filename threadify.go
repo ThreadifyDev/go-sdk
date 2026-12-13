@@ -56,6 +56,31 @@ func WithDialer(d Dialer) Option {
 	}
 }
 
+// WithTransport chooses "grpc" or "websocket" (the compatibility default).
+// The gRPC transport requires HTTP/2 support and session affinity at the Engine
+// ingress. A failed gRPC connection never falls back to WebSocket.
+func WithTransport(name string) Option {
+	return func(o *ConnectOptions) { o.Transport = name }
+}
+
+// WithGRPC selects native gRPC for commands and notification delivery.
+func WithGRPC() Option { return WithTransport("grpc") }
+
+// WithJobs registers one or more durable app jobs on the connection.
+func WithJobs(jobs ...Job) Option {
+	return func(o *ConnectOptions) {
+		o.Jobs = append(o.Jobs, jobs...)
+	}
+}
+
+// WithJobConcurrency sets the maximum number of app job runs executed
+// concurrently by this connection (1-100, default 10).
+func WithJobConcurrency(n int) Option {
+	return func(o *ConnectOptions) {
+		o.JobConcurrency = n
+	}
+}
+
 // Connect opens a connection to your Threadify Engine. engineURL is the
 // Engine's base URL, such as https://threadify.example.com; the SDK derives
 // its WebSocket and GraphQL paths, keeping any reverse-proxy prefix.
@@ -75,7 +100,12 @@ func Connect(ctx context.Context, engineURL, apiKey string, opts ...Option) (*Co
 	dialCtx, cancel := context.WithTimeout(ctx, o.ConnectTimeout)
 	defer cancel()
 
-	transport, err := o.Dialer.Dial(dialCtx, o.wsURL)
+	var transport Transport
+	if o.Transport == "grpc" {
+		transport, err = newGRPCTransport(engineURL, o.ConnectTimeout, o.RequestTimeout)
+	} else {
+		transport, err = o.Dialer.Dial(dialCtx, o.wsURL)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("dial: %w", err)
 	}
@@ -87,7 +117,14 @@ func Connect(ctx context.Context, engineURL, apiKey string, opts ...Option) (*Co
 		FieldMaxInFlight: o.MaxInFlight,
 	}
 
-	if err := transport.Send(connectMsg); err != nil {
+	if sender, ok := transport.(interface {
+		SendContext(context.Context, map[string]any) error
+	}); ok {
+		err = sender.SendContext(dialCtx, connectMsg)
+	} else {
+		err = transport.Send(connectMsg)
+	}
+	if err != nil {
 		_ = transport.Close()
 		return nil, fmt.Errorf("send connect: %w", err)
 	}
@@ -126,6 +163,12 @@ func Connect(ctx context.Context, engineURL, apiKey string, opts ...Option) (*Co
 		}
 
 		conn := newConnection(transport, apiKey, o.ServiceName, &o)
+		if len(o.Jobs) > 0 {
+			if _, regErr := conn.jobRunner.register(dialCtx, o.Jobs, o.JobConcurrency); regErr != nil {
+				_ = conn.closeNow()
+				return nil, regErr
+			}
+		}
 		return conn, nil
 	}
 }
@@ -141,6 +184,9 @@ type Config struct {
 	ServiceName    string
 	Debug          bool
 	RequestTimeout time.Duration
+	Transport      string
+	Jobs           []Job
+	JobConcurrency int
 }
 
 // Factory creates connections based on a static configuration.
@@ -156,11 +202,20 @@ func (f *Factory) connectOptions() []Option {
 	opts := []Option{
 		WithDebug(f.config.Debug),
 	}
+	if f.config.Transport != "" {
+		opts = append(opts, WithTransport(f.config.Transport))
+	}
 	if f.config.ServiceName != "" {
 		opts = append(opts, WithServiceName(f.config.ServiceName))
 	}
 	if f.config.RequestTimeout != 0 {
 		opts = append(opts, WithRequestTimeout(f.config.RequestTimeout))
+	}
+	if len(f.config.Jobs) > 0 {
+		opts = append(opts, WithJobs(f.config.Jobs...))
+	}
+	if f.config.JobConcurrency != 0 {
+		opts = append(opts, WithJobConcurrency(f.config.JobConcurrency))
 	}
 	return opts
 }

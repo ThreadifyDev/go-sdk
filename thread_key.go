@@ -10,10 +10,10 @@ import (
 )
 
 // ThreadOptions are creation defaults. Existing threads retain their stored
-// contract version, label, refs and tags. Role is used when creating a contract thread.
+// rulebook version, label, refs and tags. Role is used when creating a rulebook thread.
 type ThreadOptions struct {
 	Label       string
-	Contract    string
+	Rulebook    string
 	Refs        map[string]string
 	Tags        []string
 	ServiceName string
@@ -21,14 +21,14 @@ type ThreadOptions struct {
 }
 
 // threadResponse is the wire response for a thread create-or-resume request,
-// including the pinned contract version.
+// including the pinned rulebook version.
 type threadResponse struct {
 	ThreadID        string            `json:"threadId"`
 	ThreadKey       string            `json:"threadKey"`
 	Label           string            `json:"label"`
-	ContractID      string            `json:"contractId"`
-	ContractName    string            `json:"contractName"`
-	ContractVersion int               `json:"contractVersion"`
+	RulebookID      string            `json:"rulebookId"`
+	RulebookName    string            `json:"rulebookName"`
+	RulebookVersion int               `json:"rulebookVersion"`
 	Refs            map[string]string `json:"refs"`
 	Tags            []string          `json:"tags"`
 	Role            string            `json:"role"`
@@ -69,8 +69,8 @@ func buildThreadMessage(c *Connection, threadKey string, opts *ThreadOptions) ma
 	if opts.Label != "" {
 		msg["label"] = opts.Label
 	}
-	if opts.Contract != "" {
-		msg[FieldContractName] = opts.Contract
+	if opts.Rulebook != "" {
+		msg[FieldRulebookName] = opts.Rulebook
 	}
 	if opts.Role != "" {
 		msg[FieldRole] = opts.Role
@@ -100,7 +100,7 @@ func decodeThreadResponse(resp any, threadKey string) (threadResponse, error) {
 }
 
 // Thread atomically creates or resumes a tenant-scoped application key.
-// Omit options on later requests; terminal threads and conflicting contracts are rejected.
+// Omit options on later requests; terminal threads and conflicting rulebooks are rejected.
 func (c *Connection) Thread(ctx context.Context, threadKey string, options ...ThreadOptions) (*ThreadInstance, error) {
 	if err := validateContext(ctx); err != nil {
 		return nil, err
@@ -128,9 +128,9 @@ func (c *Connection) Thread(ctx context.Context, threadKey string, options ...Th
 	if err != nil {
 		return nil, err
 	}
-	thread := newThreadInstance(c, data.ThreadID, data.ContractID, data.Role, data.AccessLevel, data.Refs)
+	thread := newThreadInstance(c, data.ThreadID, data.RulebookID, data.Role, data.AccessLevel, data.Refs)
 	thread.ThreadKey, thread.Label = data.ThreadKey, data.Label
-	thread.ContractName, thread.ContractVersion, thread.Tags = data.ContractName, data.ContractVersion, data.Tags
+	thread.RulebookName, thread.RulebookVersion, thread.Tags = data.RulebookName, data.RulebookVersion, data.Tags
 	// Each resolution gets fresh metadata without racing with readers of an older
 	// handle. Runtime waits and invocation grants remain shared for notification routing.
 	if existing, loaded := c.threads.LoadOrStore(thread.ThreadID, thread); loaded {

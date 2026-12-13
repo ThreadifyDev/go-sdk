@@ -1,4 +1,12 @@
 .PHONY: all test lint fmt clean build bump-version
+.DEFAULT_GOAL := all
+
+.PHONY: proto check-proto
+proto:
+	bash scripts/generate-proto.sh
+
+check-proto:
+	bash scripts/generate-proto.sh --check
 
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 LDFLAGS := -X 'github.com/ThreadifyDev/go-sdk.Commit=$(COMMIT)'

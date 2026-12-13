@@ -59,6 +59,8 @@ type Connection struct {
 
 	// inFlight counts operations awaiting an Engine reply; Close drains them.
 	inFlight atomic.Int64
+
+	jobRunner *appJobRunner
 }
 
 func newConnection(transport Transport, apiKey, serviceName string, opts *ConnectOptions) *Connection {
@@ -76,6 +78,7 @@ func newConnection(transport Transport, apiKey, serviceName string, opts *Connec
 		stopCh:         make(chan struct{}),
 		heartbeatStop:  make(chan struct{}),
 	}
+	c.jobRunner = newAppJobRunner(c)
 	go c.readLoop()
 	go c.heartbeatLoop()
 	return c
@@ -115,6 +118,16 @@ func (c *Connection) readLoop() {
 						c.handleNotification(nd, "")
 					}
 				}
+			}
+		case ActionJobRun:
+			if c.jobRunner != nil && c.jobRunner.hasJobs() {
+				c.jobRunner.handleJobRun(msg)
+				continue
+			}
+			select {
+			case c.recvCh <- msg:
+			default:
+				c.logger.Debug("recvCh full, dropping message", "action", action)
 			}
 		default:
 			if id := asString(msg["requestId"]); id != "" {
@@ -177,7 +190,7 @@ func (c *Connection) sendWithContext(ctx context.Context, msg map[string]any) er
 	c.mu.Unlock()
 
 	if !connected {
-		return fmt.Errorf("WebSocket is not connected")
+		return fmt.Errorf("Threadify is not connected")
 	}
 	if transport, ok := c.transport.(interface {
 		SendContext(context.Context, map[string]any) error
@@ -238,8 +251,8 @@ func (c *Connection) Start(ctx context.Context, label string, args ...StartOptio
 		FieldRefs:   refs,
 	}
 
-	if cfg.contractName != "" {
-		msg[FieldContractName] = cfg.contractName
+	if cfg.rulebookName != "" {
+		msg[FieldRulebookName] = cfg.rulebookName
 		effectiveService := firstNonEmpty(cfg.serviceName, c.serviceName)
 		switch {
 		case cfg.role != "":
@@ -267,11 +280,11 @@ func (c *Connection) Start(ctx context.Context, label string, args ...StartOptio
 	}
 
 	threadID := asString(resp[FieldThreadID])
-	thread := newThreadInstance(c, threadID, cfg.contractName, "", asString(resp[FieldAccessLevel]), mapStringValues(cfg.refs))
+	thread := newThreadInstance(c, threadID, cfg.rulebookName, "", asString(resp[FieldAccessLevel]), mapStringValues(cfg.refs))
 	thread.Tags = cfg.tags
-	thread.ContractName = cfg.contractName
-	// Trace-only exporter resolutions may resume an existing contracted thread.
-	// Preserve the Engine's stored metadata even when no contract was supplied.
+	thread.RulebookName = cfg.rulebookName
+	// Trace-only exporter resolutions may resume an existing rulebook-bound thread.
+	// Preserve the Engine's stored metadata even when no rulebook was supplied.
 	applyThreadMetadata(thread, resp)
 	c.threads.Store(threadID, thread)
 	c.logger.Debug("Thread started", "threadID", threadID)
@@ -279,7 +292,7 @@ func (c *Connection) Start(ctx context.Context, label string, args ...StartOptio
 }
 
 type startConfig struct {
-	contractName string
+	rulebookName string
 	serviceName  string
 	role         string
 	refs         map[string]any
@@ -288,8 +301,8 @@ type startConfig struct {
 
 type StartOption func(*startConfig)
 
-func WithContract(name string) StartOption {
-	return func(c *startConfig) { c.contractName = name }
+func WithRulebook(name string) StartOption {
+	return func(c *startConfig) { c.rulebookName = name }
 }
 
 func WithService(name string) StartOption {
@@ -415,7 +428,7 @@ func (c *Connection) Join(ctx context.Context, opts ...JoinOption) (*ThreadInsta
 
 	threadID := asString(resp[FieldThreadID])
 	threadRole := asString(resp[FieldRole])
-	thread := newThreadInstance(c, threadID, asString(resp[FieldContractID]), threadRole, asString(resp[FieldAccessLevel]), mapStringValues(asMap(resp[FieldRefs])))
+	thread := newThreadInstance(c, threadID, asString(resp[FieldRulebookID]), threadRole, asString(resp[FieldAccessLevel]), mapStringValues(asMap(resp[FieldRefs])))
 	applyThreadMetadata(thread, resp)
 	if existing, loaded := c.threads.LoadOrStore(threadID, thread); loaded {
 		thread.shared = existing.(*ThreadInstance).runtime()
@@ -434,6 +447,10 @@ func (c *Connection) Close() error {
 }
 
 func (c *Connection) closeNow() error {
+	return c.closeNowContext(context.Background())
+}
+
+func (c *Connection) closeNowContext(ctx context.Context) error {
 	c.stopOnce.Do(func() {
 		close(c.stopCh)
 	})
@@ -445,6 +462,9 @@ func (c *Connection) closeNow() error {
 	c.isConnected = false
 	c.mu.Unlock()
 
+	if closer, ok := c.transport.(interface{ CloseContext(context.Context) error }); ok {
+		return closer.CloseContext(ctx)
+	}
 	return c.transport.Close()
 }
 
@@ -476,6 +496,9 @@ func (c *Connection) Subscribe(ctx context.Context, event, stepName string, hand
 }
 
 func (c *Connection) Unsubscribe(ctx context.Context, event, stepName string) error {
+	if stepName == "" {
+		stepName = "global"
+	}
 	handlerKey := normalizeEvent(event) + ":" + stepName
 
 	hasHandlers := false
@@ -605,14 +628,14 @@ func (c *Connection) getEventPattern(notif *Notification) string {
 
 func (c *Connection) triggerHandlers(eventPattern string, notif *Notification) {
 	stepName := notif.StepName
-	contractName := notif.ContractName
+	rulebookName := notif.RulebookName
 	source := strings.SplitN(eventPattern, ".", 2)[0]
 
 	keysToCheck := []string{}
 
-	if contractName != "" {
+	if rulebookName != "" {
 		keysToCheck = append(keysToCheck,
-			fmt.Sprintf("%s:%s@%s", eventPattern, contractName, stepName),
+			fmt.Sprintf("%s:%s@%s", eventPattern, rulebookName, stepName),
 			fmt.Sprintf("%s:%s", eventPattern, stepName),
 			fmt.Sprintf("%s.*:%s", source, stepName),
 			fmt.Sprintf("*:%s", stepName),
@@ -625,7 +648,13 @@ func (c *Connection) triggerHandlers(eventPattern string, notif *Notification) {
 		)
 	}
 
+	keysToCheck = append(keysToCheck, eventPattern+":global", source+".*:global", "*:global")
+	seen := make(map[string]bool)
 	for _, key := range keysToCheck {
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		val, ok := c.notificationHandlers.Load(key)
 		if !ok {
 			continue
@@ -732,10 +761,9 @@ func normalizeEvent(event string) string {
 }
 
 func parseEvent(event string) (source, eventType string) {
-	normalized := strings.Replace(event, sourceStep, sourceExecution, 1)
-	normalized = strings.Replace(normalized, sourceRule, sourceValidation, 1)
-
-	parts := strings.SplitN(normalized, ".", 2)
+	// Subscription filters use notification types (step.*, rule.*), not the
+	// execution/validation source labels carried by delivered notifications.
+	parts := strings.SplitN(event, ".", 2)
 	source = "*"
 	eventType = "*"
 	if len(parts) >= 1 && parts[0] != "" {
@@ -801,9 +829,9 @@ func applyThreadMetadata(thread *ThreadInstance, response map[string]any) {
 	var fields struct {
 		ThreadKey       *string           `json:"threadKey"`
 		Label           *string           `json:"label"`
-		ContractID      *string           `json:"contractId"`
-		ContractName    *string           `json:"contractName"`
-		ContractVersion *int              `json:"contractVersion"`
+		RulebookID      *string           `json:"rulebookId"`
+		RulebookName    *string           `json:"rulebookName"`
+		RulebookVersion *int              `json:"rulebookVersion"`
 		Refs            map[string]string `json:"refs"`
 		Tags            []string          `json:"tags"`
 	}
@@ -816,14 +844,14 @@ func applyThreadMetadata(thread *ThreadInstance, response map[string]any) {
 	if fields.Label != nil {
 		thread.Label = *fields.Label
 	}
-	if fields.ContractID != nil {
-		thread.ContractID = *fields.ContractID
+	if fields.RulebookID != nil {
+		thread.RulebookID = *fields.RulebookID
 	}
-	if fields.ContractName != nil {
-		thread.ContractName = *fields.ContractName
+	if fields.RulebookName != nil {
+		thread.RulebookName = *fields.RulebookName
 	}
-	if fields.ContractVersion != nil {
-		thread.ContractVersion = *fields.ContractVersion
+	if fields.RulebookVersion != nil {
+		thread.RulebookVersion = *fields.RulebookVersion
 	}
 	if fields.Refs != nil {
 		thread.Refs = fields.Refs

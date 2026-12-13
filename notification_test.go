@@ -19,7 +19,7 @@ func TestNotification_NewNotification(t *testing.T) {
 		"threadId":         "thread-123",
 		"stepId":           "step-456",
 		"stepName":         testOrderPlaced,
-		"contractName":     testOrderFlow,
+		"rulebookName":     testOrderFlow,
 		"status":           "violated",
 		"stepStatus":       "success",
 		"severity":         "critical",
@@ -43,8 +43,8 @@ func TestNotification_NewNotification(t *testing.T) {
 	if notif.StepName != testOrderPlaced {
 		t.Errorf("expected StepName %q, got %q", testOrderPlaced, notif.StepName)
 	}
-	if notif.ContractName != testOrderFlow {
-		t.Errorf("expected ContractName %q, got %q", testOrderFlow, notif.ContractName)
+	if notif.RulebookName != testOrderFlow {
+		t.Errorf("expected RulebookName %q, got %q", testOrderFlow, notif.RulebookName)
 	}
 	if notif.Severity != "critical" {
 		t.Errorf("expected severity 'critical', got %q", notif.Severity)

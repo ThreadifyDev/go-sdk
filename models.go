@@ -58,6 +58,14 @@ const (
 	ActionNotificationBatch = "notification_batch"
 	ActionAckNotification   = "ack_notification"
 	ActionHeartbeat         = "heartbeat"
+	ActionRegisterJobs      = "register_jobs"
+	ActionJobRun            = "job_run"
+	ActionJobHeartbeat      = "job_heartbeat"
+	ActionJobStepLoad       = "job_step_load"
+	ActionJobStepSave       = "job_step_save"
+	ActionJobComplete       = "job_complete"
+	ActionJobFail           = "job_fail"
+	ActionJobRelease        = "job_release"
 
 	// Fields
 	FieldAction            = "action"
@@ -71,7 +79,7 @@ const (
 	FieldNotificationType  = "notificationType"
 	FieldRoleParticipant   = "participant"
 	FieldStepID            = "stepId"
-	FieldContractName      = "contractName"
+	FieldRulebookName      = "rulebookName"
 	FieldRole              = "role"
 	FieldRefs              = "refs"
 	FieldEvent             = "event"
@@ -101,7 +109,7 @@ const (
 	FieldMetadata          = "threadify_metadata"
 	FieldReason            = "reason"
 	FieldTags              = "tags"
-	FieldContractID        = "contractId"
+	FieldRulebookID        = "rulebookId"
 	FieldAccessLevel       = "accessLevel"
 	FieldExpiresIn         = "expiresIn"
 	FieldExpiresAt         = "expiresAt"
@@ -136,6 +144,9 @@ type ConnectOptions struct {
 	RequestTimeout time.Duration
 	Dialer         Dialer
 	ServiceName    string
+	Transport      string // "websocket" (default) or "grpc"; never falls back automatically.
+	Jobs           []Job
+	JobConcurrency int
 
 	// Derived from the Engine URL passed to Connect.
 	wsURL      string
@@ -148,24 +159,39 @@ func (o *ConnectOptions) withDefaults() ConnectOptions {
 	if out.MaxInFlight == 0 {
 		out.MaxInFlight = defaultMaxInFlight
 	}
+	if out.JobConcurrency == 0 {
+		out.JobConcurrency = defaultJobConcurrency
+	}
 	if out.ConnectTimeout == 0 {
 		out.ConnectTimeout = defaultConnectTimeout
 	}
 	if out.RequestTimeout == 0 {
 		out.RequestTimeout = defaultRequestTimeout
 	}
-	if out.Dialer == nil {
+	if out.Transport == "" {
+		out.Transport = "websocket"
+	}
+	if out.Dialer == nil && out.Transport == "websocket" {
 		out.Dialer = &GorillaDialer{}
 	}
 	return out
 }
 
 func (o *ConnectOptions) validate() error {
+	if o.Transport != "websocket" && o.Transport != "grpc" {
+		return fmt.Errorf("transport must be websocket or grpc")
+	}
+	if o.Transport == "grpc" && o.Dialer != nil {
+		return fmt.Errorf("WithDialer cannot be combined with the grpc transport")
+	}
 	if o.wsURL == "" {
 		return fmt.Errorf("engineURL is required")
 	}
 	if o.MaxInFlight < minMaxInFlight || o.MaxInFlight > maxMaxInFlight {
 		return fmt.Errorf("maxInFlight must be between %d and %d", minMaxInFlight, maxMaxInFlight)
+	}
+	if err := validateAppJobOptions(o.Jobs, o.JobConcurrency); err != nil {
+		return err
 	}
 	if o.ConnectTimeout <= 0 {
 		return fmt.Errorf("connectTimeout must be greater than zero")
@@ -243,7 +269,7 @@ type NotificationData struct {
 	ThreadID         string         `json:"threadId"`
 	StepID           string         `json:"stepId"`
 	StepName         string         `json:"stepName"`
-	ContractName     string         `json:"contractName"`
+	RulebookName     string         `json:"rulebookName"`
 	Status           string         `json:"status"`
 	StepStatus       string         `json:"stepStatus"`
 	Severity         string         `json:"severity"`
@@ -258,9 +284,9 @@ type NotificationData struct {
 
 type ArchivedThreadData struct {
 	ID              string `json:"id"`
-	ContractID      string `json:"contractId"`
-	ContractName    string `json:"contractName"`
-	ContractVersion string `json:"contractVersion"`
+	RulebookID      string `json:"rulebookId"`
+	RulebookName    string `json:"rulebookName"`
+	RulebookVersion string `json:"rulebookVersion"`
 	OwnerID         string `json:"ownerId"`
 	CompanyID       string `json:"companyId"`
 	Status          string `json:"status"`

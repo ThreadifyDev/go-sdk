@@ -29,7 +29,7 @@ func TestGraphQLClient_Query_Success(t *testing.T) {
 		"data": map[string]any{
 			"thread": map[string]any{
 				"id":           "thread-001",
-				"contractName": "order_flow",
+				"rulebookName": "order_flow",
 				"status":       "completed",
 				"startedAt":    "2026-02-18T12:00:00Z",
 			},
@@ -111,9 +111,9 @@ func TestDataRetriever_GetThread(t *testing.T) {
 			"data": map[string]any{
 				"thread": map[string]any{
 					"id":              "thread-dr-001",
-					"contractId":      "c-001",
-					"contractName":    "order_flow",
-					"contractVersion": "v1",
+					"rulebookId":      "c-001",
+					"rulebookName":    "order_flow",
+					"rulebookVersion": "v1",
 					"ownerId":         "owner-1",
 					"companyId":       "company-1",
 					"status":          "completed",
@@ -141,8 +141,8 @@ func TestDataRetriever_GetThread(t *testing.T) {
 	if thread.ID != "thread-dr-001" {
 		t.Errorf("expected ID 'thread-dr-001', got %q", thread.ID)
 	}
-	if thread.ContractName != "order_flow" {
-		t.Errorf("expected contractName 'order_flow', got %q", thread.ContractName)
+	if thread.RulebookName != "order_flow" {
+		t.Errorf("expected rulebookName 'order_flow', got %q", thread.RulebookName)
 	}
 	if thread.Status != "completed" {
 		t.Errorf("expected status 'completed', got %q", thread.Status)
@@ -186,12 +186,12 @@ func TestDataRetriever_GetThreadsByRef(t *testing.T) {
 					"threads": []any{
 						map[string]any{
 							"id":           "thread-ref-001",
-							"contractName": "order_flow",
+							"rulebookName": "order_flow",
 							"status":       "completed",
 						},
 						map[string]any{
 							"id":           "thread-ref-002",
-							"contractName": "order_flow",
+							"rulebookName": "order_flow",
 							"status":       "in_progress",
 						},
 					},
@@ -446,7 +446,7 @@ func TestArchivedThread_GetCompleteData(t *testing.T) {
 			"data": map[string]any{
 				"thread": map[string]any{
 					"id":           "thread-complete-001",
-					"contractName": "order_flow",
+					"rulebookName": "order_flow",
 					"status":       "completed",
 					"steps": []any{
 						map[string]any{
