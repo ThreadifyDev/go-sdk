@@ -106,45 +106,51 @@ func (c *Connection) readLoop() {
 			return
 		}
 
-		action := asString(msg[FieldAction])
+		c.dispatchIncoming(msg)
+	}
+}
 
-		switch action {
-		case ActionNotification:
-			c.handleNotification(asMap(msg[ActionNotification]), asString(msg[FieldAckToken]))
-		case ActionNotificationBatch:
-			if notifs := asSlice(msg["notifications"]); notifs != nil {
-				for _, n := range notifs {
-					if nd, ok := n.(map[string]any); ok {
-						c.handleNotification(nd, "")
-					}
-				}
-			}
-		case ActionJobRun:
-			if c.jobRunner != nil && c.jobRunner.hasJobs() {
-				c.jobRunner.handleJobRun(msg)
-				continue
-			}
-			select {
-			case c.recvCh <- msg:
-			default:
-				c.logger.Debug("recvCh full, dropping message", "action", action)
-			}
-		default:
-			if id := asString(msg["requestId"]); id != "" {
-				if pending, ok := c.pendingRequests.Load(id); ok {
-					select {
-					case pending.(chan map[string]any) <- msg:
-					default:
-					}
-				}
-				continue
-			}
-			select {
-			case c.recvCh <- msg:
-			default:
-				c.logger.Debug("recvCh full, dropping message", "action", action)
+func (c *Connection) dispatchIncoming(msg map[string]any) {
+	action := asString(msg[FieldAction])
+
+	switch action {
+	case ActionNotification:
+		c.handleNotification(asMap(msg[ActionNotification]), asString(msg[FieldAckToken]))
+	case ActionNotificationBatch:
+		for _, n := range asSlice(msg["notifications"]) {
+			if nd, ok := n.(map[string]any); ok {
+				c.handleNotification(nd, "")
 			}
 		}
+	case ActionJobRun:
+		if c.jobRunner != nil && c.jobRunner.hasJobs() {
+			c.jobRunner.handleJobRun(msg)
+			return
+		}
+		c.enqueueRecv(action, msg)
+	default:
+		if id := asString(msg["requestId"]); id != "" {
+			c.deliverPending(id, msg)
+			return
+		}
+		c.enqueueRecv(action, msg)
+	}
+}
+
+func (c *Connection) deliverPending(id string, msg map[string]any) {
+	if pending, ok := c.pendingRequests.Load(id); ok {
+		select {
+		case pending.(chan map[string]any) <- msg:
+		default:
+		}
+	}
+}
+
+func (c *Connection) enqueueRecv(action string, msg map[string]any) {
+	select {
+	case c.recvCh <- msg:
+	default:
+		c.logger.Debug("recvCh full, dropping message", "action", action)
 	}
 }
 
@@ -190,7 +196,7 @@ func (c *Connection) sendWithContext(ctx context.Context, msg map[string]any) er
 	c.mu.Unlock()
 
 	if !connected {
-		return fmt.Errorf("Threadify is not connected")
+		return fmt.Errorf("threadify is not connected")
 	}
 	if transport, ok := c.transport.(interface {
 		SendContext(context.Context, map[string]any) error
@@ -365,6 +371,32 @@ func (c *Connection) Join(ctx context.Context, opts ...JoinOption) (*ThreadInsta
 		return nil, fmt.Errorf("not connected. Call Connect() first")
 	}
 
+	msg, err := c.buildJoinMessage(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	timeout := c.requestTimeout
+	if timeout == 0 {
+		timeout = 10 * time.Second
+	}
+	resp, err := c.correlatedRequest(ctx, msg, timeout)
+	if err != nil {
+		return nil, formatJoinError(err)
+	}
+
+	threadID := asString(resp[FieldThreadID])
+	threadRole := asString(resp[FieldRole])
+	thread := newThreadInstance(c, threadID, asString(resp[FieldRulebookID]), threadRole, asString(resp[FieldAccessLevel]), mapStringValues(asMap(resp[FieldRefs])))
+	applyThreadMetadata(thread, resp)
+	if existing, loaded := c.threads.LoadOrStore(threadID, thread); loaded {
+		thread.shared = existing.(*ThreadInstance).runtime()
+	}
+	c.logger.Debug("Joined thread", "threadID", threadID, "role", threadRole)
+	return thread, nil
+}
+
+func (c *Connection) buildJoinMessage(opts []JoinOption) (map[string]any, error) {
 	cfg := &joinConfig{}
 	for _, o := range opts {
 		o(cfg)
@@ -393,48 +425,34 @@ func (c *Connection) Join(ctx context.Context, opts ...JoinOption) (*ThreadInsta
 	default:
 		return nil, fmt.Errorf("either WithJoinToken or WithJoinThreadID must be provided")
 	}
+	return msg, nil
+}
 
-	timeout := c.requestTimeout
-	if timeout == 0 {
-		timeout = 10 * time.Second
+func formatJoinError(err error) error {
+	var reqErr *RequestError
+	if !errors.As(err, &reqErr) || reqErr.Response == nil {
+		return fmt.Errorf("join thread: %w", err)
 	}
-	resp, err := c.correlatedRequest(ctx, msg, timeout)
-	if err != nil {
-		var reqErr *RequestError
-		if errors.As(err, &reqErr) && reqErr.Response != nil {
-			code := asString(reqErr.Response[FieldCode])
-			rawMessage := asString(reqErr.Response[FieldMessage])
-			message := firstNonEmpty(rawMessage, "failed to join thread")
-			if code == ErrCodeInviteRequired {
-				if strings.TrimSpace(rawMessage) == "" {
-					message = "Joining another team's thread requires an invite token"
-				} else if !strings.Contains(strings.ToLower(rawMessage), "invite") {
-					message = rawMessage + " (joining another team's thread requires an invite token)"
-				}
-			}
-			if code == "" {
-				code = reqErr.Code
-			}
-			return nil, &RequestError{
-				Code:      code,
-				Message:   message,
-				RequestID: reqErr.RequestID,
-				Response:  reqErr.Response,
-				Cause:     reqErr.Cause,
-			}
+	code := asString(reqErr.Response[FieldCode])
+	rawMessage := asString(reqErr.Response[FieldMessage])
+	message := firstNonEmpty(rawMessage, "failed to join thread")
+	if code == ErrCodeInviteRequired {
+		if strings.TrimSpace(rawMessage) == "" {
+			message = "Joining another team's thread requires an invite token"
+		} else if !strings.Contains(strings.ToLower(rawMessage), "invite") {
+			message = rawMessage + " (joining another team's thread requires an invite token)"
 		}
-		return nil, fmt.Errorf("join thread: %w", err)
 	}
-
-	threadID := asString(resp[FieldThreadID])
-	threadRole := asString(resp[FieldRole])
-	thread := newThreadInstance(c, threadID, asString(resp[FieldRulebookID]), threadRole, asString(resp[FieldAccessLevel]), mapStringValues(asMap(resp[FieldRefs])))
-	applyThreadMetadata(thread, resp)
-	if existing, loaded := c.threads.LoadOrStore(threadID, thread); loaded {
-		thread.shared = existing.(*ThreadInstance).runtime()
+	if code == "" {
+		code = reqErr.Code
 	}
-	c.logger.Debug("Joined thread", "threadID", threadID, "role", threadRole)
-	return thread, nil
+	return &RequestError{
+		Code:      code,
+		Message:   message,
+		RequestID: reqErr.RequestID,
+		Response:  reqErr.Response,
+		Cause:     reqErr.Cause,
+	}
 }
 
 // Close closes the connection. Requests already sent get up to

@@ -45,11 +45,11 @@ func TestLiveFeatureParity(t *testing.T) {
 		t.Helper()
 		raw, err := json.Marshal(body)
 		liveNoError(t, err)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(raw))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(raw)) //nolint:gosec // live test fixture URL from env
 		liveNoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-API-Key", key)
-		response, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+		response, err := (&http.Client{Timeout: 15 * time.Second}).Do(req) //nolint:gosec // live test fixture URL from env
 		liveNoError(t, err)
 		defer response.Body.Close()
 		var result map[string]any

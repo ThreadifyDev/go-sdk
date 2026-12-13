@@ -24,10 +24,13 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 )
 
-const grpcService = "threadify.v1.ThreadifyService"
+const (
+	grpcService       = "threadify.v1.ThreadifyService"
+	grpcMethodConnect = "Connect"
+)
 
 var grpcMethods = map[string]string{
-	"connect": "Connect", "closeConnection": "CloseConnection", "heartbeat": "Heartbeat",
+	"connect": grpcMethodConnect, "closeConnection": "CloseConnection", "heartbeat": "Heartbeat",
 	"renewBrowserToken": "RenewBrowserToken", "thread": "StartThread", "startThread": "StartThread",
 	"recordThreadEvent": "RecordThreadEvent", "can": "Can", "waitFor": "WaitFor", "addRefs": "AddRefs",
 	"closeThread": "CloseThread", "threadEnd": "CloseThread", "inviteParty": "InviteParty", "joinThread": "JoinThread",
@@ -69,7 +72,7 @@ func newGRPCTransport(engineURL string, connectTimeout, requestTimeout time.Dura
 	}
 	port := u.Port()
 	var security credentials.TransportCredentials
-	if u.Scheme == "https" {
+	if u.Scheme == schemeHTTPS {
 		security = credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})
 		if port == "" {
 			port = "443"
@@ -176,18 +179,9 @@ func (t *grpcTransport) SendContext(ctx context.Context, msg map[string]any) err
 	if err != nil {
 		return err
 	}
-	var timeoutCancel context.CancelFunc = func() {}
-	if _, bounded := ctx.Deadline(); !bounded {
-		timeout := t.requestTimeout
-		if method == "Connect" {
-			timeout = t.connectTimeout
-		}
-		ctx, timeoutCancel = context.WithTimeout(ctx, timeout)
-	}
-	t.mu.Lock()
-	sessionID := t.sessionID
-	t.mu.Unlock()
-	if method != "Connect" && sessionID == "" {
+	ctx, timeoutCancel := t.withCallTimeout(ctx, method)
+	sessionID := t.currentSessionID()
+	if method != grpcMethodConnect && sessionID == "" {
 		timeoutCancel()
 		return errors.New("gRPC session is not connected")
 	}
@@ -196,53 +190,25 @@ func (t *grpcTransport) SendContext(ctx context.Context, msg map[string]any) err
 	if sessionID != "" {
 		callCtx = metadata.AppendToOutgoingContext(callCtx, "x-threadify-session", sessionID)
 	}
-	if id != "" {
-		t.mu.Lock()
-		if _, exists := t.pending[id]; exists {
-			t.mu.Unlock()
-			stop()
-			cancel()
-			timeoutCancel()
-			return fmt.Errorf("duplicate gRPC request ID")
-		}
-		t.pending[id] = cancel
-		t.mu.Unlock()
+	if err := t.registerPending(id, cancel); err != nil {
+		stop()
+		cancel()
+		timeoutCancel()
+		return err
 	}
 	invoke := func() error {
 		defer timeoutCancel()
 		defer stop()
 		defer cancel()
 		if id != "" {
-			defer func() { t.mu.Lock(); delete(t.pending, id); t.mu.Unlock() }()
+			defer t.unregisterPending(id)
 		}
-		response := &sdkpb.OperationResponse{}
-		if err := t.channel.Invoke(callCtx, t.path(method), request, response); err != nil {
-			return err
-		}
-		result := grpcResponse(response, action, id)
-		if method == "Connect" && asString(result[FieldStatus]) == StatusSuccess {
-			newSession := asString(result["sessionId"])
-			if newSession == "" {
-				return errors.New("Engine returned no gRPC session ID")
-			}
-			t.mu.Lock()
-			t.sessionID = newSession
-			t.mu.Unlock()
-			stream, err := t.openWatch(callCtx)
-			if err != nil {
-				return fmt.Errorf("open gRPC delivery stream: %w", err)
-			}
-			t.enqueue(result)
-			go t.watch(stream)
-			return nil
-		}
-		t.enqueue(result)
-		return nil
+		return t.invokeUnary(callCtx, method, action, id, request)
 	}
 	// Correlated requests complete asynchronously so the connection can keep
 	// reading notifications and multiple waits concurrently. Legacy calls without
 	// IDs complete before Send returns, preserving their context lifetime.
-	if id != "" && method != "Connect" {
+	if id != "" && method != grpcMethodConnect {
 		go func() {
 			if err := invoke(); err != nil && ctx.Err() == nil && t.ctx.Err() == nil {
 				s := status.Convert(err)
@@ -254,6 +220,72 @@ func (t *grpcTransport) SendContext(ctx context.Context, msg map[string]any) err
 	return invoke()
 }
 
+func (t *grpcTransport) withCallTimeout(ctx context.Context, method string) (context.Context, context.CancelFunc) {
+	if _, bounded := ctx.Deadline(); bounded {
+		return ctx, func() {}
+	}
+	timeout := t.requestTimeout
+	if method == grpcMethodConnect {
+		timeout = t.connectTimeout
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+func (t *grpcTransport) currentSessionID() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.sessionID
+}
+
+func (t *grpcTransport) registerPending(id string, cancel context.CancelFunc) error {
+	if id == "" {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, exists := t.pending[id]; exists {
+		return fmt.Errorf("duplicate gRPC request ID")
+	}
+	t.pending[id] = cancel
+	return nil
+}
+
+func (t *grpcTransport) unregisterPending(id string) {
+	t.mu.Lock()
+	delete(t.pending, id)
+	t.mu.Unlock()
+}
+
+func (t *grpcTransport) invokeUnary(callCtx context.Context, method, action, id string, request *dynamicpb.Message) error {
+	response := &sdkpb.OperationResponse{}
+	if err := t.channel.Invoke(callCtx, t.path(method), request, response); err != nil {
+		return err
+	}
+	result := grpcResponse(response, action, id)
+	if method == grpcMethodConnect && asString(result[FieldStatus]) == StatusSuccess {
+		return t.completeConnect(callCtx, result)
+	}
+	t.enqueue(result)
+	return nil
+}
+
+func (t *grpcTransport) completeConnect(callCtx context.Context, result map[string]any) error {
+	newSession := asString(result["sessionId"])
+	if newSession == "" {
+		return errors.New("engine returned no gRPC session ID")
+	}
+	t.mu.Lock()
+	t.sessionID = newSession
+	t.mu.Unlock()
+	stream, err := t.openWatch(callCtx)
+	if err != nil {
+		return fmt.Errorf("open gRPC delivery stream: %w", err)
+	}
+	t.enqueue(result)
+	go t.watch(stream)
+	return nil
+}
+
 func (t *grpcTransport) openWatch(connectCtx context.Context) (grpc.ClientStream, error) {
 	t.mu.Lock()
 	sessionID := t.sessionID
@@ -263,10 +295,10 @@ func (t *grpcTransport) openWatch(connectCtx context.Context) (grpc.ClientStream
 	if err != nil {
 		return nil, err
 	}
-	if err = stream.SendMsg(&sdkpb.EmptyRequest{}); err != nil {
+	if err := stream.SendMsg(&sdkpb.EmptyRequest{}); err != nil {
 		return nil, err
 	}
-	if err = stream.CloseSend(); err != nil {
+	if err := stream.CloseSend(); err != nil {
 		return nil, err
 	}
 	// Watch lives for the connection, but establishment must respect Connect's
@@ -278,7 +310,7 @@ func (t *grpcTransport) openWatch(connectCtx context.Context) (grpc.ClientStream
 		if err == nil {
 			message := grpcResponse(response, "", "")
 			if asString(message[FieldAction]) != "ready" || asString(message[FieldStatus]) != StatusSuccess {
-				err = errors.New("Engine did not acknowledge the gRPC delivery stream")
+				err = errors.New("engine did not acknowledge the gRPC delivery stream")
 			}
 		}
 		ready <- err

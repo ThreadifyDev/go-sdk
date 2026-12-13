@@ -54,7 +54,34 @@ type RecordOptions struct {
 //
 // Like ThreadStep.Success, a duplicate returns both a result with Duplicate
 // set and an error for which IsDuplicateError is true.
+type recordParams struct {
+	threadKey string
+	stepName  string
+	status    string
+	opts      RecordOptions
+	timeout   time.Duration
+}
+
 func (c *Connection) Record(ctx context.Context, threadKey, stepName string, options ...RecordOptions) (*StepResult, error) {
+	params, err := c.validateRecordArgs(ctx, threadKey, stepName, options)
+	if err != nil {
+		return nil, err
+	}
+	event, err := c.buildRecordEvent(params)
+	if err != nil {
+		return nil, err
+	}
+
+	key := asString(event[FieldIdempotencyKey])
+	timestamp := firstNonEmpty(asString(event[FieldFinishedAt]), asString(event[FieldStartedAt]))
+	resp, err := c.correlatedRequest(ctx, event, params.timeout)
+	if err != nil {
+		return handleRecordError(err, params.threadKey, params.stepName, params.status, key, timestamp, params.opts.WaitFor)
+	}
+	return buildRecordResult(resp, params.threadKey, params.stepName, params.status, key, timestamp, params.opts.WaitFor)
+}
+
+func (c *Connection) validateRecordArgs(ctx context.Context, threadKey, stepName string, options []RecordOptions) (*recordParams, error) {
 	if err := validateContext(ctx); err != nil {
 		return nil, err
 	}
@@ -87,23 +114,32 @@ func (c *Connection) Record(ctx context.Context, threadKey, stepName string, opt
 	if !c.IsConnected() {
 		return nil, fmt.Errorf("not connected. Call Connect() first")
 	}
+	return &recordParams{
+		threadKey: threadKey,
+		stepName:  stepName,
+		status:    status,
+		opts:      opts,
+		timeout:   timeout,
+	}, nil
+}
 
+func (c *Connection) buildRecordEvent(p *recordParams) (map[string]any, error) {
 	// Build the event exactly as thread.Step(...).Success() would.
-	step := newThreadStep(stepName, newThreadInstance(c, "", "", "", "", nil), firstNonEmpty(opts.ServiceName, c.serviceName))
-	if opts.Context != nil {
-		step.AddContext(opts.Context)
+	step := newThreadStep(p.stepName, newThreadInstance(c, "", "", "", "", nil), firstNonEmpty(p.opts.ServiceName, c.serviceName))
+	if p.opts.Context != nil {
+		step.AddContext(p.opts.Context)
 	}
-	if opts.IdempotencyKey != "" {
-		step.IdempotencyKey(opts.IdempotencyKey)
+	if p.opts.IdempotencyKey != "" {
+		step.IdempotencyKey(p.opts.IdempotencyKey)
 	}
 	if step.err != nil {
 		return nil, step.err
 	}
 	var messageOrData []any
-	if opts.Message != nil {
-		messageOrData = append(messageOrData, opts.Message)
+	if p.opts.Message != nil {
+		messageOrData = append(messageOrData, p.opts.Message)
 	}
-	if err := step.prepareReport(status, messageOrData...); err != nil {
+	if err := step.prepareReport(p.status, messageOrData...); err != nil {
 		return nil, err
 	}
 	event := make(map[string]any, len(step.event)+4)
@@ -112,62 +148,68 @@ func (c *Connection) Record(ctx context.Context, threadKey, stepName string, opt
 			event[k] = v
 		}
 	}
-	event["threadKey"] = threadKey
-	thread := map[string]any{}
-	if opts.Thread.Label != "" {
-		thread["label"] = opts.Thread.Label
-	}
-	if opts.Thread.Rulebook != "" {
-		thread[FieldRulebookName] = opts.Thread.Rulebook
-	}
-	if opts.Thread.Role != "" {
-		thread[FieldRole] = opts.Thread.Role
-	}
-	if opts.Thread.Refs != nil {
-		thread[FieldRefs] = opts.Thread.Refs
-	}
-	if opts.Thread.Tags != nil {
-		thread[FieldTags] = opts.Thread.Tags
-	}
-	if len(thread) > 0 {
+	event["threadKey"] = p.threadKey
+	if thread := buildRecordThreadFields(&p.opts.Thread); len(thread) > 0 {
 		event["thread"] = thread
 	}
-	if opts.WaitFor {
+	if p.opts.WaitFor {
 		event["waitFor"] = true
-		event["timeoutMs"] = int((timeout + time.Millisecond - 1) / time.Millisecond)
+		event["timeoutMs"] = int((p.timeout + time.Millisecond - 1) / time.Millisecond)
 	}
+	return event, nil
+}
 
-	key := asString(event[FieldIdempotencyKey])
-	timestamp := firstNonEmpty(asString(event[FieldFinishedAt]), asString(event[FieldStartedAt]))
-	resp, err := c.correlatedRequest(ctx, event, timeout)
-	if err != nil {
-		var requestErr *RequestError
-		if errors.As(err, &requestErr) {
-			requestErr.IdempotencyKey = key
-			if asBool(requestErr.Response[FieldIsDuplicate]) && !opts.WaitFor {
-				return &StepResult{
-					StepName:       stepName,
-					ThreadID:       asString(requestErr.Response[FieldThreadID]),
-					ThreadKey:      threadKey,
-					Status:         status,
-					IdempotencyKey: key,
-					Timestamp:      timestamp,
-					Duplicate:      true,
-				}, &duplicateError{Message: requestErr.Message}
-			}
-			if asString(requestErr.Response[FieldMessage]) == "Thread ID is required" {
-				requestErr.Code = CodeUnsupportedEngine
-				requestErr.Message = "This Engine does not accept threadKey on steps; upgrade the Engine or use Thread then Step"
-			}
-		}
-		return nil, fmt.Errorf("record step: %w", err)
+func buildRecordThreadFields(opts *RecordThreadOptions) map[string]any {
+	thread := map[string]any{}
+	if opts.Label != "" {
+		thread["label"] = opts.Label
 	}
+	if opts.Rulebook != "" {
+		thread[FieldRulebookName] = opts.Rulebook
+	}
+	if opts.Role != "" {
+		thread[FieldRole] = opts.Role
+	}
+	if opts.Refs != nil {
+		thread[FieldRefs] = opts.Refs
+	}
+	if opts.Tags != nil {
+		thread[FieldTags] = opts.Tags
+	}
+	return thread
+}
+
+func handleRecordError(err error, threadKey, stepName, status, key, timestamp string, waitFor bool) (*StepResult, error) {
+	var requestErr *RequestError
+	if errors.As(err, &requestErr) {
+		requestErr.IdempotencyKey = key
+		if asBool(requestErr.Response[FieldIsDuplicate]) && !waitFor {
+			return &StepResult{
+				StepName:       stepName,
+				ThreadID:       asString(requestErr.Response[FieldThreadID]),
+				ThreadKey:      threadKey,
+				Status:         status,
+				IdempotencyKey: key,
+				Timestamp:      timestamp,
+				Duplicate:      true,
+			}, &duplicateError{Message: requestErr.Message}
+		}
+		if asString(requestErr.Response[FieldMessage]) == "Thread ID is required" {
+			requestErr.Code = CodeUnsupportedEngine
+			requestErr.Message = "This Engine does not accept threadKey on steps; upgrade the Engine or use Thread then Step"
+		}
+	}
+	return nil, fmt.Errorf("record step: %w", err)
+}
+
+func buildRecordResult(resp map[string]any, threadKey, stepName, status, key, timestamp string, waitFor bool) (*StepResult, error) {
 	var validation *WaitResult
-	if opts.WaitFor {
+	if waitFor {
 		id := asString(resp[FieldStepID])
 		if id == "" {
 			return nil, &RequestError{Code: CodeInvalidWaitResponse, Message: "Engine did not return an event ID"}
 		}
+		var err error
 		if validation, err = checkedValidation(asMap(resp["validation"]), id); err != nil {
 			return nil, err
 		}

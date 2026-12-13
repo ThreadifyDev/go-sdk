@@ -8,20 +8,25 @@ import (
 	"unicode"
 )
 
+const (
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
+)
+
 func engineEndpoints(base string) (wsURL, graphqlURL string, err error) {
 	base = strings.TrimSpace(base)
 	if base == "" {
 		return "", "", fmt.Errorf("engineURL is required: pass your Threadify Engine URL, e.g. https://threadify.example.com")
 	}
 	u, err := url.Parse(base)
-	if err != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" || u.User != nil || strings.ContainsAny(base, "?#") || strings.IndexFunc(base, unicode.IsSpace) >= 0 {
+	if err != nil || u.Hostname() == "" || u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS || u.User != nil || strings.ContainsAny(base, "?#") || strings.IndexFunc(base, unicode.IsSpace) >= 0 {
 		return "", "", fmt.Errorf("engineURL must be an absolute HTTP(S) URL without credentials, query, or fragment")
 	}
 	path := strings.TrimRight(u.Path, "/")
 	rawPath := strings.TrimRight(u.EscapedPath(), "/")
 	u.Path, u.RawPath = path+"/graphql", rawPath+"/graphql"
 	gql := u.String()
-	if u.Scheme == "https" {
+	if u.Scheme == schemeHTTPS {
 		u.Scheme = "wss"
 	} else {
 		u.Scheme = "ws"

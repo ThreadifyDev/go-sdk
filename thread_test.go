@@ -140,14 +140,14 @@ func TestThreadInstance_InviteParty_ExpiresAtFormats(t *testing.T) {
 		conn, mt := newTestConnection(t)
 		defer func() { _ = conn.Close() }()
 
-		ts := int64(1796515200) // 2026-12-06T00:00:00Z
-		mt.enqueueResponse(map[string]any{
-			"action":      ActionInviteParty,
-			"status":      StatusSuccess,
-			"threadToken": "hdr.pay.sig",
-			"role":        "supplier",
-			"accessLevel": "participant",
-			"expiresAt":   float64(ts),
+		ts := int64(1796515200)            // 2026-12-06T00:00:00Z
+		mt.enqueueResponse(map[string]any{ //nolint:gosec // false positive: test fixture token
+			FieldAction:      ActionInviteParty,
+			FieldStatus:      StatusSuccess,
+			FieldThreadToken: "hdr.pay.sig",
+			FieldRole:        "supplier",
+			FieldAccessLevel: "participant",
+			FieldExpiresAt:   float64(ts),
 		})
 
 		thread := &ThreadInstance{ThreadID: "thread-invite-1", conn: conn}
@@ -168,13 +168,13 @@ func TestThreadInstance_InviteParty_ExpiresAtFormats(t *testing.T) {
 		conn, mt := newTestConnection(t)
 		defer func() { _ = conn.Close() }()
 
-		mt.enqueueResponse(map[string]any{
-			"action":      ActionInviteParty,
-			"status":      StatusSuccess,
-			"threadToken": "hdr.pay.sig2",
-			"role":        "observer",
-			"accessLevel": "observer",
-			"expiresAt":   "2026-12-06T00:00:00Z",
+		mt.enqueueResponse(map[string]any{ //nolint:gosec // false positive: test fixture token
+			FieldAction:      ActionInviteParty,
+			FieldStatus:      StatusSuccess,
+			FieldThreadToken: "hdr.pay.sig2",
+			FieldRole:        "observer",
+			FieldAccessLevel: "observer",
+			FieldExpiresAt:   "2026-12-06T00:00:00Z",
 		})
 
 		thread := &ThreadInstance{ThreadID: "thread-invite-2", conn: conn}

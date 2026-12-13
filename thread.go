@@ -147,7 +147,7 @@ func (t *ThreadInstance) WaitForNotification(ctx context.Context, stepName strin
 		return nil, err
 	}
 	if t.conn == nil || !t.conn.IsConnected() {
-		return nil, fmt.Errorf("Threadify connection closed while waiting for notification")
+		return nil, fmt.Errorf("threadify connection closed while waiting for notification")
 	}
 
 	timeout := defaultWaitTimeout
@@ -173,7 +173,7 @@ func (t *ThreadInstance) WaitForNotification(ctx context.Context, stepName strin
 	case <-t.conn.stopCh:
 		cancel()
 		t.runtime().pendingWaits.Delete(stepName)
-		return nil, fmt.Errorf("Threadify connection closed while waiting for notification")
+		return nil, fmt.Errorf("threadify connection closed while waiting for notification")
 	case <-waitCtx.Done():
 		cancel()
 		t.runtime().pendingWaits.Delete(stepName)

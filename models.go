@@ -14,6 +14,8 @@ const (
 	minMaxInFlight          = 1
 	maxMaxInFlight          = 100
 	defaultProcessedMaxSize = 10_000
+	transportWebSocket      = "websocket"
+	transportGRPC           = "grpc"
 )
 
 type StepStatus string
@@ -169,19 +171,19 @@ func (o *ConnectOptions) withDefaults() ConnectOptions {
 		out.RequestTimeout = defaultRequestTimeout
 	}
 	if out.Transport == "" {
-		out.Transport = "websocket"
+		out.Transport = transportWebSocket
 	}
-	if out.Dialer == nil && out.Transport == "websocket" {
+	if out.Dialer == nil && out.Transport == transportWebSocket {
 		out.Dialer = &GorillaDialer{}
 	}
 	return out
 }
 
 func (o *ConnectOptions) validate() error {
-	if o.Transport != "websocket" && o.Transport != "grpc" {
+	if o.Transport != transportWebSocket && o.Transport != transportGRPC {
 		return fmt.Errorf("transport must be websocket or grpc")
 	}
-	if o.Transport == "grpc" && o.Dialer != nil {
+	if o.Transport == transportGRPC && o.Dialer != nil {
 		return fmt.Errorf("WithDialer cannot be combined with the grpc transport")
 	}
 	if o.wsURL == "" {
