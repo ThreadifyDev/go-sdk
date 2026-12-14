@@ -265,7 +265,7 @@ defer conn.Close()
 // Keep the service running here.
 ```
 
-An error allows a retry. Use `ctx.Failed` and return `nil, nil` for a permanent rejection. Use `ctx.Step` to save additional checkpoints. See the [matching rulebook](https://docs.threadify.dev/core-concepts/jobs/app-jobs#trigger-it-from-a-rule).
+An error allows a retry. Use `ctx.Failed` and return `nil, nil` for a permanent rejection. Use `ctx.Step` to save additional checkpoints. See the [matching rulebook](https://docs.threadify.dev/core-concepts/jobs/triggered-steps#trigger-it-from-a-rule).
 
 ## Event Subscriptions
 
