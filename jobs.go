@@ -797,42 +797,44 @@ func (r *appJobRunner) buildTriggeredStepContext(runCtx context.Context, def *co
 	}
 }
 
+func runTriggeredStep(def *compiledJob, jc *TriggeredStepContext) (any, error) {
+	value, err := invokeAppJobRun(def.run, jc)
+	jc.scope.finish(err != nil)
+	if err != nil {
+		return nil, err
+	}
+	if jc.scope.err != nil {
+		return nil, NonRetryable(jc.scope.err)
+	}
+	msg := asString(jc.scope.metadata[FieldMessage])
+	switch jc.scope.status {
+	case StatusFailed:
+		return nil, NewNonRetryableError(firstNonEmpty(msg, "Step failed"))
+	case StatusError:
+		return nil, errors.New(firstNonEmpty(msg, "Operation errored"))
+	}
+	return value, nil
+}
+
+func triggeredStepContextFields(scope *StepContext) map[string]any {
+	fields := map[string]any{}
+	for k, v := range scope.context {
+		fields[k] = v
+	}
+	for k, v := range scope.metadata {
+		fields[k] = v
+	}
+	return fields
+}
+
 func (r *appJobRunner) executeRun(runCtx context.Context, def *compiledJob, msg map[string]any, entry *appJobRunEntry) {
 	jc := r.buildTriggeredStepContext(runCtx, def, msg, entry)
 	// The named step is the first checkpoint, so a lost completion reply
 	// can be retried without executing the callback again.
 	output, runErr := jc.Step(def.name, func(context.Context) (any, error) {
-		value, err := invokeAppJobRun(def.run, jc)
-		jc.scope.finish(err != nil)
-		if err != nil {
-			return nil, err
-		}
-		if jc.scope.err != nil {
-			return nil, NonRetryable(jc.scope.err)
-		}
-		msg := asString(jc.scope.metadata[FieldMessage])
-		switch jc.scope.status {
-		case StatusFailed:
-			if msg == "" {
-				msg = "Step failed"
-			}
-			return nil, NewNonRetryableError(msg)
-		case StatusError:
-			if msg == "" {
-				msg = "Operation errored"
-			}
-			return nil, errors.New(msg)
-		}
-		return value, nil
+		return runTriggeredStep(def, jc)
 	}, CheckpointOptions{Context: func(any) (map[string]any, error) {
-		fields := map[string]any{}
-		for k, v := range jc.scope.context {
-			fields[k] = v
-		}
-		for k, v := range jc.scope.metadata {
-			fields[k] = v
-		}
-		return fields, nil
+		return triggeredStepContextFields(jc.scope), nil
 	}})
 	if runErr != nil {
 		if entry.isLeaseLost() || isLeaseLostErr(runErr) {
