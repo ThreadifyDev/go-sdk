@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -109,10 +110,15 @@ func TestRecordSendsThreadKeyAndStepInOneMessage(t *testing.T) {
 	conn, et := connectEngine(t, func(q map[string]any) map[string]any {
 		return map[string]any{FieldThreadID: "thread-1", "threadKey": q["threadKey"], FieldStepID: "step-1"}
 	})
-	result, err := conn.Record(context.Background(), " minion-focus:start ", "start", RecordOptions{
-		Context: map[string]any{"durationMs": 12, "ok": true},
-		Message: "done",
-		Thread:  RecordThreadOptions{Label: "minion-focus start", Rulebook: "focus:2", Role: "runner", Refs: map[string]string{"user": "u1"}, Tags: []string{"cli"}},
+	result, err := conn.Step(" minion-focus:start ", "start").WithOptions(ReportOptions{
+		Thread: &ThreadOptions{Label: "minion-focus start", Rulebook: "focus:2", Role: "runner", Refs: map[string]string{"user": "u1"}, Tags: []string{"cli"}},
+	}).RunWithResult(context.Background(), func(sc *StepContext) error {
+		sc.AddContext(map[string]any{"durationMs": 12, "ok": true})
+		sc.Success("done")
+		if len(et.actions()) > 0 {
+			t.Fatal("sent before callback returned")
+		}
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -147,20 +153,29 @@ func TestRecordSendsThreadKeyAndStepInOneMessage(t *testing.T) {
 
 func TestRecordUsesTheSameDefaultIdempotencyKeyAsStep(t *testing.T) {
 	conn, et := connectEngine(t, func(map[string]any) map[string]any { return map[string]any{FieldThreadID: "t", FieldStepID: "s"} })
-	if _, err := conn.Record(context.Background(), "k", "charge", RecordOptions{Context: map[string]any{"orderId": "A1"}, Status: StatusFailed}); err != nil {
+	work := func(sc *StepContext) error {
+		sc.AddContext(map[string]any{"orderId": "A1"})
+		sc.Failed("declined")
+		return nil
+	}
+	if err := conn.Step("k", "charge").Run(context.Background(), work); err != nil {
 		t.Fatal(err)
 	}
-	step := newThreadStep("charge", newThreadInstance(conn, "t", "", "", "", nil), "svc").AddContext(map[string]any{"orderId": "A1"})
-	if got := et.last()[FieldIdempotencyKey]; got != step.generateIdempotencyKey() {
-		t.Fatalf("key %v, want %v", got, step.generateIdempotencyKey())
+	keyed := et.last()
+	thread := newThreadInstance(conn, "t", "", "", "", nil)
+	if err := thread.Step("charge").Run(context.Background(), work); err != nil {
+		t.Fatal(err)
+	}
+	if got := keyed[FieldIdempotencyKey]; got != et.last()[FieldIdempotencyKey] {
+		t.Fatalf("key mismatch %v vs %v", got, et.last()[FieldIdempotencyKey])
 	}
 	if et.last()[FieldStatus] != StatusFailed {
 		t.Fatal("status not sent")
 	}
-	if _, ok := et.last()["thread"]; ok {
+	if _, ok := keyed["thread"]; ok {
 		t.Fatal("no thread options were given")
 	}
-	if _, err := conn.Record(context.Background(), "k", "charge", RecordOptions{IdempotencyKey: "run-7"}); err != nil {
+	if _, err := conn.Step("k", "charge").RunWithResult(context.Background(), func(sc *StepContext) error { sc.IdempotencyKey("run-7"); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if et.last()[FieldIdempotencyKey] != "run-7" {
@@ -172,7 +187,7 @@ func TestRecordReportsDuplicatesLikeStep(t *testing.T) {
 	conn, _ := connectEngine(t, func(map[string]any) map[string]any {
 		return map[string]any{FieldStatus: "error", FieldMessage: "Step with this signature already recorded", FieldIsDuplicate: true, FieldThreadID: "thread-1"}
 	})
-	result, err := conn.Record(context.Background(), "k", "charge")
+	result, err := conn.Step("k", "charge").RunWithResult(context.Background(), successfulWork)
 	if !IsDuplicateError(err) || result == nil || !result.Duplicate || result.ThreadID != "thread-1" || result.ThreadKey != "k" {
 		t.Fatalf("result %+v err %v", result, err)
 	}
@@ -182,7 +197,7 @@ func TestRecordReturnsValidationWhenWaitForIsSet(t *testing.T) {
 	conn, et := connectEngine(t, func(map[string]any) map[string]any {
 		return map[string]any{FieldThreadID: "t", FieldStepID: "e1", "validation": map[string]any{"decision": "passed", "stepId": "e1", "threadId": "t", "stepName": "charge"}}
 	})
-	result, err := conn.Record(context.Background(), "k", "charge", RecordOptions{WaitFor: true, Timeout: 2 * time.Second})
+	result, err := conn.Step("k", "charge").WithOptions(ReportOptions{WaitFor: true, Timeout: 2 * time.Second}).RunWithResult(context.Background(), successfulWork)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,57 +207,59 @@ func TestRecordReturnsValidationWhenWaitForIsSet(t *testing.T) {
 }
 
 func TestRecordErrorsCarryTheKeyAndOldEnginesGetAClearError(t *testing.T) {
-	conn, _ := connectEngine(t, func(q map[string]any) map[string]any {
+	conn, et := connectEngine(t, func(q map[string]any) map[string]any {
 		msg := "Cannot add steps to completed thread"
 		if q["threadKey"] == "old" {
 			msg = "Thread ID is required"
 		}
 		return map[string]any{FieldStatus: "error", FieldMessage: msg}
 	})
-	_, err := conn.Record(context.Background(), "done", "x")
+	_, err := conn.Step("done", "x").RunWithResult(context.Background(), successfulWork)
 	var requestErr *RequestError
 	if !errors.As(err, &requestErr) || requestErr.IdempotencyKey == "" || requestErr.Message != "Cannot add steps to completed thread" {
 		t.Fatalf("err %v", err)
 	}
-	_, err = conn.Record(context.Background(), "old", "x")
+	_, err = conn.Step("old", "x").RunWithResult(context.Background(), successfulWork)
 	if !errors.As(err, &requestErr) || requestErr.Code != CodeUnsupportedEngine {
 		t.Fatalf("err %v", err)
+	}
+	if got := et.actions(); !reflect.DeepEqual(got, []string{ActionRecordThreadEvent, ActionRecordThreadEvent}) {
+		t.Fatalf("retried, resolved or joined during failure: %v", got)
 	}
 }
 
 func TestInvalidRecordInputNeverReachesTheEngine(t *testing.T) {
 	conn, et := connectEngine(t, func(map[string]any) map[string]any { t.Error("must not send"); return nil })
 	ctx := context.Background()
-	long := make([]byte, 1025)
-	for i := range long {
-		long[i] = 'a'
-	}
-	cases := []func() error{
-		func() error { _, err := conn.Record(ctx, "", "s"); return err },
-		func() error { _, err := conn.Record(ctx, " ", "s"); return err },
-		func() error { _, err := conn.Record(ctx, string(long), "s"); return err },
-		func() error { _, err := conn.Record(ctx, "k", " "); return err },
-		func() error { _, err := conn.Record(ctx, "k", "s", RecordOptions{Status: "skipped"}); return err },
-		func() error { _, err := conn.Record(ctx, "k", "s", RecordOptions{}, RecordOptions{}); return err },
-		func() error {
-			_, err := conn.Record(ctx, "k", "s", RecordOptions{Thread: RecordThreadOptions{Tags: []string{""}}})
-			return err
-		},
-		func() error {
-			_, err := conn.Record(ctx, "k", "s", RecordOptions{Thread: RecordThreadOptions{Refs: map[string]string{" ": "x"}}})
-			return err
-		},
-		func() error { _, err := conn.Record(ctx, "k", "s", RecordOptions{IdempotencyKey: " "}); return err },
-		func() error { _, err := conn.Record(ctx, "k", "s", RecordOptions{Timeout: time.Hour}); return err },
-		func() error { _, err := conn.Record(nil, "k", "s"); return err }, //nolint:staticcheck // nil context is rejected
-	}
-	for i, call := range cases {
-		if call() == nil {
-			t.Fatalf("case %d: want an error", i)
+	called := false
+	work := func(*StepContext) error { called = true; return nil }
+	for i, step := range []*Step{
+		conn.Step("", "s"),
+		conn.Step(" ", "s"),
+		conn.Step(strings.Repeat("a", 1025), "s"),
+		conn.Step("k", " "),
+		conn.StepByID("", "s"),
+		conn.StepByID("id", "s").WithOptions(ReportOptions{Thread: &ThreadOptions{Label: "x"}}),
+		conn.Step("k", "s").WithOptions(ReportOptions{Thread: &ThreadOptions{Tags: []string{""}}}),
+		conn.Step("k", "s").WithOptions(ReportOptions{Thread: &ThreadOptions{Refs: map[string]string{" ": "x"}}}),
+		conn.Step("k", "s").WithOptions(ReportOptions{Timeout: time.Hour}),
+		conn.Step("k", "s").WithOptions(ReportOptions{ServiceName: " "}),
+		conn.Step("k", "s").WithOptions(ReportOptions{Thread: &ThreadOptions{Rulebook: " "}}),
+		newThreadInstance(conn, "id", "", "", "", nil).Step(""),
+		(&Connection{}).Step("k", "s"),
+	} {
+		if err := step.Run(ctx, work); err == nil {
+			t.Fatalf("case %d should be rejected", i)
 		}
 	}
-	if got := et.actions(); len(got) != 0 {
-		t.Fatalf("sent %v", got)
+	if err := conn.Step("k", "s").Run(context.Context(nil), work); err == nil {
+		t.Fatal("nil context was allowed")
+	}
+	if err := conn.Step("k", "s").Run(ctx, nil); err == nil {
+		t.Fatal("nil work was allowed")
+	}
+	if called || len(et.actions()) > 0 {
+		t.Fatalf("called %v, sent %v", called, et.actions())
 	}
 }
 
@@ -259,7 +276,7 @@ func TestCloseLetsInFlightThreadAndItsStepFinishFirst(t *testing.T) {
 	go func() {
 		thread, err := conn.Thread(context.Background(), "minion-focus:start")
 		if err == nil {
-			_, err = thread.Step("start").Success(context.Background())
+			_, err = thread.Step("start").RunWithResult(context.Background(), successfulWork)
 		}
 		reported <- err
 	}()

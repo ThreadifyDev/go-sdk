@@ -106,7 +106,15 @@ func TestGRPCRecordAndStepPayloadParity(t *testing.T) {
 	started := time.Date(2026, 12, 12, 0, 0, 0, 123, time.UTC)
 	finished := started.Add(time.Second)
 	payload := map[string]any{"nested": map[string]any{"enabled": true}, "items": []any{float64(1), "two", nil}}
-	result, err := thread.Step("rich").IdempotencyKey("manual-key").AddContext(map[string]any{"amount": 42, "flag": true}).RecordedTimes(started, finished).SubStepAt("received", payload, started).SubStep("attempt", nil, StatusFailed).Success(ctx, map[string]any{"message": "done", "details": payload}, ReportOptions{WaitFor: true, Timeout: 2 * time.Second})
+	result, err := thread.Step("rich").WithOptions(ReportOptions{WaitFor: true, Timeout: 2 * time.Second}).RunWithResult(ctx, func(sc *StepContext) error {
+		sc.IdempotencyKey("manual-key")
+		sc.AddContext(map[string]any{"amount": 42, "flag": true})
+		sc.RecordedTimes(started, finished)
+		sc.SubStepAt("received", payload, started)
+		sc.SubStep("attempt", nil, StatusFailed)
+		sc.Success(map[string]any{"message": "done", "details": payload})
+		return nil
+	})
 	if err != nil || result.Validation == nil || result.Validation.Decision != "passed" {
 		t.Fatalf("validated report = %#v, %v", result, err)
 	}
@@ -121,13 +129,21 @@ func TestGRPCRecordAndStepPayloadParity(t *testing.T) {
 	if len(substeps) != 2 || !reflect.DeepEqual(asMap(substeps[0])["payload"], payload) || asMap(substeps[1])["status"] != "failed" {
 		t.Fatalf("substeps = %#v", substeps)
 	}
-	if _, err := thread.Step("failed").Failed(ctx, "failure details"); err != nil {
+	if _, err := thread.Step("failed").RunWithResult(ctx, func(sc *StepContext) error { sc.Failed("failure details"); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := thread.Step("error").Error(ctx, map[string]any{"kind": "network"}); err != nil {
+	if _, err := thread.Step("error").RunWithResult(ctx, func(sc *StepContext) error { sc.Error(map[string]any{"kind": "network"}); return nil }); err != nil {
 		t.Fatal(err)
 	}
-	recorded, err := conn.Record(ctx, "order:keyed", "accepted", RecordOptions{Status: StatusSuccess, Context: map[string]any{"total": 99}, Message: map[string]any{"extra": payload}, IdempotencyKey: "keyed-id", ServiceName: "api", Thread: RecordThreadOptions{Label: "Keyed", Rulebook: "flow", Role: "seller", Refs: map[string]string{"order": "123"}, Tags: []string{"keyed"}}, WaitFor: true, Timeout: 2 * time.Second})
+	recorded, err := conn.Step("order:keyed", "accepted").WithOptions(ReportOptions{
+		ServiceName: "api", Thread: &ThreadOptions{Label: "Keyed", Rulebook: "flow", Role: "seller", Refs: map[string]string{"order": "123"}, Tags: []string{"keyed"}},
+		WaitFor: true, Timeout: 2 * time.Second,
+	}).RunWithResult(ctx, func(sc *StepContext) error {
+		sc.AddContext(map[string]any{"total": 99})
+		sc.Success(map[string]any{"extra": payload})
+		sc.IdempotencyKey("keyed-id")
+		return nil
+	})
 	if err != nil || recorded.ThreadKey != "order:keyed" || recorded.Validation == nil {
 		t.Fatalf("keyed record = %#v, %v", recorded, err)
 	}
@@ -156,7 +172,7 @@ func TestGRPCPermissionGrantLifecycleAndWaitOutcomes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := thread.Step("reserve").Success(ctx); err != nil {
+	if _, err := thread.Step("reserve").RunWithResult(ctx, successfulWork); err != nil {
 		t.Fatal(err)
 	}
 	canCalls := engine.all("Can")
@@ -209,11 +225,11 @@ func TestGRPCDomainErrorsDuplicatesAndTransportErrors(t *testing.T) {
 		}
 		return nil, nil
 	})
-	duplicate, err := thread.Step("dup").Success(context.Background())
+	duplicate, err := thread.Step("dup").RunWithResult(context.Background(), successfulWork)
 	if !IsDuplicateError(err) || duplicate == nil || !duplicate.Duplicate {
 		t.Fatalf("duplicate = %#v, %v", duplicate, err)
 	}
-	duplicate, err = conn.Record(context.Background(), "order:duplicate", "dup")
+	duplicate, err = conn.Step("order:duplicate", "dup").RunWithResult(context.Background(), successfulWork)
 	if !IsDuplicateError(err) || duplicate == nil || !duplicate.Duplicate {
 		t.Fatalf("record duplicate = %#v, %v", duplicate, err)
 	}

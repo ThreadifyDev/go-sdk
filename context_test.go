@@ -59,23 +59,23 @@ func TestConnectionThread_ExpiredContextDoesNotSend(t *testing.T) {
 	}
 }
 
-func TestThreadStep_ExpiredContextDoesNotSend(t *testing.T) {
+func TestScopedStepExpiredContextDoesNotSend(t *testing.T) {
 	conn, mt := newTestConnection(t)
 	defer func() { _ = conn.Close() }()
 
 	thread := newThreadInstance(conn, "thread-expired", "", "", "", nil)
-	step := thread.Step("expired-step").AddContext(map[string]any{"key": "value"})
+	step := thread.Step("expired-step")
 
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
 
 	sentBefore := len(mt.getSent())
-	result, err := step.Success(ctx)
+	result, err := step.RunWithResult(ctx, func(*StepContext) error { t.Fatal("callback ran on expired context"); return nil })
 	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Success() error = %v, want context.DeadlineExceeded", err)
+		t.Fatalf("RunWithResult() error = %v, want context.DeadlineExceeded", err)
 	}
 	if result != nil {
-		t.Fatalf("Success() result = %#v, want nil", result)
+		t.Fatalf("RunWithResult() result = %#v, want nil", result)
 	}
 	if sentAfter := len(mt.getSent()); sentAfter != sentBefore {
 		t.Fatalf("sent message count = %d, want %d", sentAfter, sentBefore)

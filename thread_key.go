@@ -136,5 +136,6 @@ func (c *Connection) Thread(ctx context.Context, threadKey string, options ...Th
 	if existing, loaded := c.threads.LoadOrStore(thread.ThreadID, thread); loaded {
 		thread.shared = existing.(*ThreadInstance).runtime()
 	}
+	c.threadsByKey.Store(threadKey, thread.runtime())
 	return thread, nil
 }

@@ -131,21 +131,21 @@ func TestLiveFeatureParity(t *testing.T) {
 		liveCheck(t, cancelled.Decision == "cancelled", "grant cancellation lost")
 		_, err = thread.Can(ctx, "guarded", &CanOptions{Context: map[string]any{"amount": 1}})
 		liveNoError(t, err)
-		report, err := thread.Step("guarded").AddContext(map[string]any{"amount": 1}).Success(ctx, "", ReportOptions{WaitFor: true})
+		report, err := thread.Step("guarded").WithOptions(ReportOptions{WaitFor: true}).RunWithResult(ctx, func(sc *StepContext) error { sc.AddContext(map[string]any{"amount": 1}); return nil })
 		liveNoError(t, err)
 		liveCheck(t, report.Validation != nil && report.Validation.Decision == "passed", "grant report not validated")
-		result, err := thread.Step("received").Success(ctx, "", ReportOptions{WaitFor: true})
+		result, err := thread.Step("received").WithOptions(ReportOptions{WaitFor: true}).RunWithResult(ctx, successfulWork)
 		liveNoError(t, err)
 		waited, err := thread.WaitFor(ctx, "received", &WaitForOptions{StepID: result.StepID})
 		liveNoError(t, err)
 		liveCheck(t, waited.Decision == "passed", "exact wait did not pass")
-		_, err = thread.Step("rejected").Success(ctx, "", ReportOptions{WaitFor: true})
+		_, err = thread.Step("rejected").WithOptions(ReportOptions{WaitFor: true}).RunWithResult(ctx, successfulWork)
 		liveRejected(t, err, "THREADIFY_VALIDATION_VIOLATED")
-		_, err = thread.Step("failed_step").Failed(ctx, "expected failure")
+		_, err = thread.Step("failed_step").RunWithResult(ctx, func(sc *StepContext) error { sc.Failed("expected failure"); return nil })
 		liveNoError(t, err)
 		_, err = thread.WaitFor(ctx, "failed_step", nil)
 		liveRejected(t, err, "THREADIFY_STEP_FAILED")
-		_, err = thread.Step("error_step").Error(ctx, map[string]any{"reason": "expected error"})
+		_, err = thread.Step("error_step").RunWithResult(ctx, func(sc *StepContext) error { sc.Error(map[string]any{"reason": "expected error"}); return nil })
 		liveNoError(t, err)
 		_, err = thread.WaitFor(ctx, "error_step", nil)
 		liveRejected(t, err, "THREADIFY_STEP_FAILED")
@@ -172,9 +172,15 @@ func TestLiveFeatureParity(t *testing.T) {
 		richKey := "go-rich:" + suffix
 		rich, err := writer.Thread(ctx, richKey, ThreadOptions{Label: "Rich", Refs: map[string]string{"origin": "go"}, Tags: []string{"rich"}})
 		liveNoError(t, err)
-		result, err := rich.Step("rich").IdempotencyKey("rich-once").AddContext(map[string]any{"number": 42, "text": "é漢字"}).SubStep("child", payload).Success(ctx, map[string]any{"nested": payload})
+		result, err := rich.Step("rich").RunWithResult(ctx, func(sc *StepContext) error {
+			sc.IdempotencyKey("rich-once")
+			sc.AddContext(map[string]any{"number": 42, "text": "é漢字"})
+			sc.SubStep("child", payload)
+			sc.Success(map[string]any{"nested": payload})
+			return nil
+		})
 		liveNoError(t, err)
-		duplicate, err := rich.Step("rich").IdempotencyKey("rich-once").Success(ctx)
+		duplicate, err := rich.Step("rich").RunWithResult(ctx, func(sc *StepContext) error { sc.IdempotencyKey("rich-once"); return nil })
 		liveCheck(t, IsDuplicateError(err) && duplicate != nil && duplicate.Duplicate, "duplicate did not retain SDK result/error semantics")
 		query := `query($id:ID!){thread(id:$id){id label refs tags steps{stepName latestStepID latestContext history{status context metadata} subSteps{name status payload recordedAt}}}}`
 		stored := liveUntil(t, func() map[string]any { return asMap(gql(t, query, map[string]any{"id": rich.ThreadID})["thread"]) }, func(value map[string]any) bool {
@@ -203,11 +209,16 @@ func TestLiveFeatureParity(t *testing.T) {
 		liveNoError(t, err)
 		liveCheck(t, archived.ID == rich.ThreadID, "archived read identity changed")
 		atomicKey := "go-record:" + suffix
-		opts := RecordOptions{Context: map[string]any{"amount": 7}, IdempotencyKey: "atomic-once", Thread: RecordThreadOptions{Label: "Atomic", Refs: map[string]string{"source": "go"}, Tags: []string{"atomic"}}}
-		atomic, err := writer.Record(ctx, atomicKey, "created", opts)
+		created := writer.Step(atomicKey, "created").WithOptions(ReportOptions{Thread: &ThreadOptions{Label: "Atomic", Refs: map[string]string{"source": "go"}, Tags: []string{"atomic"}}})
+		work := func(sc *StepContext) error {
+			sc.AddContext(map[string]any{"amount": 7})
+			sc.IdempotencyKey("atomic-once")
+			return nil
+		}
+		atomic, err := created.RunWithResult(ctx, work)
 		liveNoError(t, err)
 		liveCheck(t, atomic.ThreadID != "" && atomic.StepID != "" && atomic.ThreadKey == atomicKey, "keyed record identity missing")
-		duplicate, err = writer.Record(ctx, atomicKey, "created", opts)
+		duplicate, err = created.RunWithResult(ctx, work)
 		liveCheck(t, IsDuplicateError(err) && duplicate != nil && duplicate.Duplicate, "atomic duplicate semantics changed")
 		_, err = writer.correlatedRequest(ctx, map[string]any{"action": "recordThreadEvent", "threadId": rich.ThreadID, "threadKey": richKey, "stepName": "invalid"}, time.Second)
 		liveRejected(t, err, "")
@@ -233,7 +244,7 @@ func TestLiveFeatureParity(t *testing.T) {
 		}()
 		liveWaitRegistered(t, waitingThread, "notified")
 		id, _ := uniqueRequestID()
-		result, err := thread.Step("notified").IdempotencyKey(id).Success(ctx)
+		result, err := thread.Step("notified").RunWithResult(ctx, func(sc *StepContext) error { sc.IdempotencyKey(id); return nil })
 		liveNoError(t, err)
 		n := liveNotification(t, delivered)
 		liveCheck(t, n.StepID == result.StepID && n.NotificationType == "step.success", "step notification mismatch")
@@ -245,7 +256,7 @@ func TestLiveFeatureParity(t *testing.T) {
 		liveNoError(t, listener.Unsubscribe(ctx, "step.success", "notified"))
 		liveAckResponse(t, listener, "unsubscribe")
 		id, _ = uniqueRequestID()
-		_, err = thread.Step("notified").IdempotencyKey(id).Success(ctx, "", ReportOptions{WaitFor: true})
+		_, err = thread.Step("notified").WithOptions(ReportOptions{WaitFor: true}).RunWithResult(ctx, func(sc *StepContext) error { sc.IdempotencyKey(id); return nil })
 		liveNoError(t, err)
 		select {
 		case <-delivered:
@@ -254,7 +265,7 @@ func TestLiveFeatureParity(t *testing.T) {
 		}
 		liveNoError(t, listener.Subscribe(ctx, "step.success", "", handler))
 		liveAckResponse(t, listener, "subscribe")
-		result, err = thread.Step("global_notified").Success(ctx)
+		result, err = thread.Step("global_notified").RunWithResult(ctx, successfulWork)
 		liveNoError(t, err)
 		n = liveNotification(t, delivered)
 		liveCheck(t, n.StepID == result.StepID, "global callback mismatch")
@@ -265,7 +276,7 @@ func TestLiveFeatureParity(t *testing.T) {
 		liveNoError(t, listener.Subscribe(ctx, "rule.*", "received", handler))
 		liveAckResponse(t, listener, "subscribe")
 		id, _ = uniqueRequestID()
-		result, err = thread.Step("received").IdempotencyKey(id).Success(ctx, "", ReportOptions{WaitFor: true})
+		result, err = thread.Step("received").WithOptions(ReportOptions{WaitFor: true}).RunWithResult(ctx, func(sc *StepContext) error { sc.IdempotencyKey(id); return nil })
 		liveNoError(t, err)
 		n = liveNotification(t, delivered)
 		liveCheck(t, n.StepID == result.StepID && n.NotificationType == "rule.passed", "rule wildcard notification mismatch")
@@ -282,7 +293,7 @@ func TestLiveFeatureParity(t *testing.T) {
 		end, err := legacy.Complete(ctx, "done")
 		liveNoError(t, err)
 		liveCheck(t, end.Status == "completed", "complete status lost")
-		_, err = legacy.Step("too_late").Success(ctx)
+		_, err = legacy.Step("too_late").RunWithResult(ctx, successfulWork)
 		liveRejected(t, err, "")
 		cancelled, err := writer.Thread(ctx, "go-cancel:"+suffix)
 		liveNoError(t, err)
@@ -306,7 +317,7 @@ func TestLiveFeatureParity(t *testing.T) {
 		modes := []string{"complete", "fail", "release", "retry", "disconnect"}
 		rules := make([]string, 0, len(modes))
 		for _, mode := range modes {
-			rules = append(rules, fmt.Sprintf("buildRule(%q,{on:%q,check(ctx){ctx.triggerJob(%q,{mode:%q})}})", mode, mode, jobName, mode))
+			rules = append(rules, fmt.Sprintf("buildRule(%q,{on:%q,check(ctx){ctx.triggerStep(%q,{mode:%q})}})", mode, mode, jobName, mode))
 		}
 		jobBook := "go_jobs_" + suffix
 		publish(t, jobBook, strings.Join(rules, ","))
@@ -323,7 +334,7 @@ func TestLiveFeatureParity(t *testing.T) {
 			return nil
 		}
 		for _, mode := range modes {
-			_, err = jobThread.Step(mode).Success(ctx, "", ReportOptions{WaitFor: true})
+			_, err = jobThread.Step(mode).WithOptions(ReportOptions{WaitFor: true}).RunWithResult(ctx, successfulWork)
 			liveNoError(t, err)
 			run := liveNext(t, worker, "job_run", func(value map[string]any) bool { return asString(asMap(value["input"])["mode"]) == mode })
 			id, token := asString(run["runId"]), asString(run["leaseToken"])

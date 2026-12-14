@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	defaultJobConcurrency    = 10
-	minJobConcurrency        = 1
-	maxJobConcurrency        = 100
+	defaultStepConcurrency   = 10
+	minStepConcurrency       = 1
+	maxStepConcurrency       = 100
 	defaultJobHeartbeatMs    = 20_000
 	jobStepRPCTimeout        = 30 * time.Second
 	jobCompleteRPCTimeout    = 30 * time.Second
@@ -27,7 +27,7 @@ const (
 	fieldLeaseToken          = "leaseToken"
 )
 
-// ErrJobLeaseLost is returned by JobContext.Step when the Engine has revoked
+// ErrJobLeaseLost is returned by TriggeredStepContext.Step when the Engine has revoked
 // the worker's lease for the current run.
 var ErrJobLeaseLost = errors.New("job lease lost")
 
@@ -86,22 +86,23 @@ func IsNonRetryableError(err error) bool {
 	return errors.As(err, &target)
 }
 
-// JobRetryOptions configures retry attempts and backoff for an app job.
-type JobRetryOptions struct {
+// StepRetryOptions configures retry attempts and backoff for a triggered step.
+type StepRetryOptions struct {
 	Attempts int
 	Backoff  time.Duration
 }
 
-// Job defines an app job that runs inside your service when triggered by a
-// Threadify rulebook. Pass jobs to Connect via WithJobs or Config.Jobs.
-type Job struct {
+// StepDefinition registers a named callback with WithSteps. Only an Engine
+// dispatch executes it. The callback result must be JSON serializable.
+type StepDefinition struct {
+	TriggerOnly bool
 	Name        string
 	Description string
 	Version     string
 	InputSchema map[string]any
 	Timeout     time.Duration
-	Retries     *JobRetryOptions
-	Run         func(ctx *JobContext) (any, error)
+	Retries     *StepRetryOptions
+	Run         func(ctx *TriggeredStepContext) (any, error)
 }
 
 type compiledJob struct {
@@ -112,18 +113,21 @@ type compiledJob struct {
 	timeoutMs      int
 	retryAttempts  int
 	retryBackoffMs int
-	run            func(ctx *JobContext) (any, error)
+	run            func(ctx *TriggeredStepContext) (any, error)
 }
 
-func compileJob(j *Job) (*compiledJob, error) {
+func compileJob(j *StepDefinition) (*compiledJob, error) {
+	if !j.TriggerOnly {
+		return nil, errors.New("step definition requires TriggerOnly: true")
+	}
 	trimmed := strings.TrimSpace(j.Name)
 	if trimmed == "" {
-		return nil, fmt.Errorf("job name must be non-empty")
+		return nil, fmt.Errorf("step name must be non-empty")
 	}
 	if j.Run == nil {
-		return nil, fmt.Errorf("job %q requires a Run function", trimmed)
+		return nil, fmt.Errorf("step %q requires a Run function", trimmed)
 	}
-	timeoutMs, err := durationToMs(j.Timeout, fmt.Sprintf("job %q timeout", trimmed))
+	timeoutMs, err := durationToMs(j.Timeout, fmt.Sprintf("step %q timeout", trimmed))
 	if err != nil {
 		return nil, err
 	}
@@ -161,14 +165,14 @@ func durationToMs(d time.Duration, label string) (int, error) {
 	return ms, nil
 }
 
-func compileJobRetries(jobName string, retries *JobRetryOptions) (attempts, backoffMs int, err error) {
+func compileJobRetries(jobName string, retries *StepRetryOptions) (attempts, backoffMs int, err error) {
 	if retries == nil {
 		return 0, 0, nil
 	}
 	if retries.Attempts < 0 {
-		return 0, 0, fmt.Errorf("job %q retries.attempts must be a positive integer", jobName)
+		return 0, 0, fmt.Errorf("step %q retries.attempts must be a positive integer", jobName)
 	}
-	backoffMs, err = durationToMs(retries.Backoff, fmt.Sprintf("job %q retries.backoff", jobName))
+	backoffMs, err = durationToMs(retries.Backoff, fmt.Sprintf("step %q retries.backoff", jobName))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -179,13 +183,13 @@ func compileJobInputSchema(jobName string, schema map[string]any) (map[string]an
 	if schema == nil {
 		return nil, nil
 	}
-	norm, _, err := normalizeJobJSON(schema, fmt.Sprintf("job %q inputSchema", jobName))
+	norm, _, err := normalizeJobJSON(schema, fmt.Sprintf("step %q inputSchema", jobName))
 	if err != nil {
 		return nil, err
 	}
 	m, ok := norm.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("job %q inputSchema must be a JSON object", jobName)
+		return nil, fmt.Errorf("step %q inputSchema must be a JSON object", jobName)
 	}
 	return m, nil
 }
@@ -270,18 +274,19 @@ type JobRunMeta struct {
 	Version string `json:"version"`
 }
 
-// JobStepOptions configures optional context, refs, and privacy overrides when
-// checkpointing a step via JobContext.Step.
-type JobStepOptions struct {
+// CheckpointOptions configures optional context, refs, and privacy overrides when
+// checkpointing a step via TriggeredStepContext.Step.
+type CheckpointOptions struct {
 	Context     func(result any) (map[string]any, error)
 	Refs        func(result any) (map[string]string, error)
 	PrivateKeys []string
 }
 
-// JobContext is passed to a job's Run function and provides run metadata,
+// TriggeredStepContext is passed to a registered step and provides run metadata,
 // input, thread snapshot, lease-bound cancellation context, and durable
 // checkpointing via Step.
-type JobContext struct {
+type TriggeredStepContext struct {
+	scope   *StepContext
 	RunID   string
 	Run     JobRunMeta
 	Input   map[string]any
@@ -297,9 +302,15 @@ type JobContext struct {
 	stepSeq int
 }
 
+// These methods share the immediate step outcome and context semantics.
+func (jc *TriggeredStepContext) Success(messageOrData ...any)   { jc.scope.Success(messageOrData...) }
+func (jc *TriggeredStepContext) Failed(messageOrData ...any)    { jc.scope.Failed(messageOrData...) }
+func (jc *TriggeredStepContext) Error(messageOrData ...any)     { jc.scope.Error(messageOrData...) }
+func (jc *TriggeredStepContext) AddContext(data map[string]any) { jc.scope.AddContext(data) }
+
 // Context returns a context.Context that is canceled when the worker loses its
 // lease for this run or begins shutting down.
-func (jc *JobContext) Context() context.Context {
+func (jc *TriggeredStepContext) Context() context.Context {
 	if jc == nil || jc.ctx == nil {
 		return context.Background()
 	}
@@ -309,7 +320,7 @@ func (jc *JobContext) Context() context.Context {
 // Step runs a durable, checkpointed step within the job. If this step sequence
 // was already saved by a previous attempt, fn is skipped and the checkpointed
 // result is returned.
-func (jc *JobContext) Step(name string, fn func(context.Context) (any, error), opts ...JobStepOptions) (any, error) {
+func (jc *TriggeredStepContext) Step(name string, fn func(context.Context) (any, error), opts ...CheckpointOptions) (any, error) {
 	trimmedName := strings.TrimSpace(name)
 	if trimmedName == "" {
 		return nil, fmt.Errorf("ctx.Step requires a non-empty step name")
@@ -322,6 +333,10 @@ func (jc *JobContext) Step(name string, fn func(context.Context) (any, error), o
 	}
 
 	jc.stepMu.Lock()
+	if jc.stepSeq >= 0 && trimmedName == jc.entry.jobName {
+		jc.stepMu.Unlock()
+		return nil, NewNonRetryableError("a checkpoint cannot repeat its parent step name")
+	}
 	jc.stepSeq++
 	seq := jc.stepSeq
 	jc.stepMu.Unlock()
@@ -354,7 +369,7 @@ func (jc *JobContext) Step(name string, fn func(context.Context) (any, error), o
 		return nil, err
 	}
 
-	var opt JobStepOptions
+	var opt CheckpointOptions
 	if len(opts) > 0 {
 		opt = opts[0]
 	}
@@ -375,7 +390,7 @@ func (jc *JobContext) Step(name string, fn func(context.Context) (any, error), o
 	return normalizedRes, nil
 }
 
-func (jc *JobContext) saveStep(
+func (jc *TriggeredStepContext) saveStep(
 	seq int,
 	stepName string,
 	normalizedRes any,
@@ -475,9 +490,9 @@ func buildJobStepRefs(
 	return refsVal, nil
 }
 
-// StepAs is a generic typed wrapper around JobContext.Step that unmarshals the
+// StepAs is a generic typed wrapper around TriggeredStepContext.Step that unmarshals the
 // checkpointed JSON result back into type T on both fresh runs and replays.
-func StepAs[T any](jc *JobContext, name string, fn func(context.Context) (T, error), opts ...JobStepOptions) (T, error) {
+func StepAs[T any](jc *TriggeredStepContext, name string, fn func(context.Context) (T, error), opts ...CheckpointOptions) (T, error) {
 	var zero T
 	if fn == nil {
 		return zero, fmt.Errorf("ctx.Step(%q) requires a non-nil callback", strings.TrimSpace(name))
@@ -536,7 +551,7 @@ func newAppJobRunner(conn *Connection) *appJobRunner {
 	return &appJobRunner{
 		conn:        conn,
 		jobs:        make(map[string]*compiledJob),
-		concurrency: defaultJobConcurrency,
+		concurrency: defaultStepConcurrency,
 		inFlight:    make(map[string]*appJobRunEntry),
 	}
 }
@@ -550,12 +565,12 @@ func (r *appJobRunner) hasJobs() bool {
 	return len(r.jobs) > 0
 }
 
-func (r *appJobRunner) register(ctx context.Context, jobs []Job, concurrency int) ([]string, error) {
+func (r *appJobRunner) register(ctx context.Context, jobs []StepDefinition, concurrency int) ([]string, error) {
 	if concurrency == 0 {
-		concurrency = defaultJobConcurrency
+		concurrency = defaultStepConcurrency
 	}
-	if concurrency < minJobConcurrency || concurrency > maxJobConcurrency {
-		return nil, fmt.Errorf("jobConcurrency must be between %d and %d", minJobConcurrency, maxJobConcurrency)
+	if concurrency < minStepConcurrency || concurrency > maxStepConcurrency {
+		return nil, fmt.Errorf("stepConcurrency must be between %d and %d", minStepConcurrency, maxStepConcurrency)
 	}
 
 	localMap, specs, err := buildAppJobSpecs(jobs)
@@ -603,15 +618,15 @@ func (r *appJobRunner) register(ctx context.Context, jobs []Job, concurrency int
 	return names, nil
 }
 
-func validateAppJobOptions(jobs []Job, concurrency int) error {
-	if concurrency < minJobConcurrency || concurrency > maxJobConcurrency {
-		return fmt.Errorf("jobConcurrency must be between %d and %d", minJobConcurrency, maxJobConcurrency)
+func validateAppJobOptions(jobs []StepDefinition, concurrency int) error {
+	if concurrency < minStepConcurrency || concurrency > maxStepConcurrency {
+		return fmt.Errorf("stepConcurrency must be between %d and %d", minStepConcurrency, maxStepConcurrency)
 	}
 	_, _, err := buildAppJobSpecs(jobs)
 	return err
 }
 
-func buildAppJobSpecs(jobs []Job) (byName map[string]*compiledJob, specs []map[string]any, err error) {
+func buildAppJobSpecs(jobs []StepDefinition) (byName map[string]*compiledJob, specs []map[string]any, err error) {
 	byName = make(map[string]*compiledJob, len(jobs))
 	specs = make([]map[string]any, 0, len(jobs))
 	for i := range jobs {
@@ -620,7 +635,7 @@ func buildAppJobSpecs(jobs []Job) (byName map[string]*compiledJob, specs []map[s
 			return nil, nil, compileErr
 		}
 		if _, dup := byName[def.name]; dup {
-			return nil, nil, fmt.Errorf("duplicate job name %q passed to Connect()", def.name)
+			return nil, nil, fmt.Errorf("duplicate step name %q passed to Connect()", def.name)
 		}
 		byName[def.name] = def
 		specs = append(specs, serializeAppJobSpec(def))
@@ -668,7 +683,7 @@ func (r *appJobRunner) handleJobRun(msg map[string]any) {
 	def := r.jobs[jobName]
 	if def == nil {
 		r.mu.Unlock()
-		go r.sendFail(runID, leaseToken, fmt.Sprintf("Worker does not have job %q registered", jobName), true)
+		go r.sendFail(runID, leaseToken, fmt.Sprintf("Worker does not have step %q registered", jobName), true)
 		return
 	}
 	if len(r.inFlight) >= r.concurrency {
@@ -751,7 +766,7 @@ func (r *appJobRunner) runHeartbeatLoop(
 	}
 }
 
-func (r *appJobRunner) buildJobContext(runCtx context.Context, def *compiledJob, msg map[string]any, entry *appJobRunEntry) *JobContext {
+func (r *appJobRunner) buildTriggeredStepContext(runCtx context.Context, def *compiledJob, msg map[string]any, entry *appJobRunEntry) *TriggeredStepContext {
 	attempt := asInt(msg["attempt"])
 	if attempt <= 0 {
 		attempt = 1
@@ -763,8 +778,10 @@ func (r *appJobRunner) buildJobContext(runCtx context.Context, def *compiledJob,
 		}
 	}
 
-	return &JobContext{
-		RunID: entry.runID,
+	return &TriggeredStepContext{
+		scope:   newStepContext(runCtx, false),
+		stepSeq: -1, // Slot 0 is the registered step. Child checkpoints start at 1.
+		RunID:   entry.runID,
 		Run: JobRunMeta{
 			ID:      entry.runID,
 			Attempt: attempt,
@@ -781,8 +798,42 @@ func (r *appJobRunner) buildJobContext(runCtx context.Context, def *compiledJob,
 }
 
 func (r *appJobRunner) executeRun(runCtx context.Context, def *compiledJob, msg map[string]any, entry *appJobRunEntry) {
-	jc := r.buildJobContext(runCtx, def, msg, entry)
-	output, runErr := invokeAppJobRun(def.run, jc)
+	jc := r.buildTriggeredStepContext(runCtx, def, msg, entry)
+	// The named step is the first checkpoint, so a lost completion reply
+	// can be retried without executing the callback again.
+	output, runErr := jc.Step(def.name, func(context.Context) (any, error) {
+		value, err := invokeAppJobRun(def.run, jc)
+		jc.scope.finish(err != nil)
+		if err != nil {
+			return nil, err
+		}
+		if jc.scope.err != nil {
+			return nil, NonRetryable(jc.scope.err)
+		}
+		msg := asString(jc.scope.metadata[FieldMessage])
+		switch jc.scope.status {
+		case StatusFailed:
+			if msg == "" {
+				msg = "Step failed"
+			}
+			return nil, NewNonRetryableError(msg)
+		case StatusError:
+			if msg == "" {
+				msg = "Operation errored"
+			}
+			return nil, errors.New(msg)
+		}
+		return value, nil
+	}, CheckpointOptions{Context: func(any) (map[string]any, error) {
+		fields := map[string]any{}
+		for k, v := range jc.scope.context {
+			fields[k] = v
+		}
+		for k, v := range jc.scope.metadata {
+			fields[k] = v
+		}
+		return fields, nil
+	}})
 	if runErr != nil {
 		if entry.isLeaseLost() || isLeaseLostErr(runErr) {
 			entry.markLeaseLost()
@@ -819,7 +870,7 @@ func (r *appJobRunner) executeRun(runCtx context.Context, def *compiledJob, msg 
 	}
 }
 
-func invokeAppJobRun(fn func(*JobContext) (any, error), jc *JobContext) (out any, err error) {
+func invokeAppJobRun(fn func(*TriggeredStepContext) (any, error), jc *TriggeredStepContext) (out any, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			if recErr, ok := rec.(error); ok {

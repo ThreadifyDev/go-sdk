@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -18,148 +17,104 @@ const closeQuietPeriod = 5 * time.Millisecond
 // CodeUnsupportedEngine marks an Engine that cannot record steps by thread key.
 const CodeUnsupportedEngine = "THREADIFY_UNSUPPORTED_ENGINE"
 
-// RecordThreadOptions are creation defaults for Record. Resuming an existing
-// thread keeps its stored metadata; a conflicting rulebook is rejected.
-type RecordThreadOptions struct {
-	Label    string
-	Rulebook string
-	Role     string
-	Refs     map[string]string
-	Tags     []string
+type duplicateError struct{ Message string }
+
+func (e *duplicateError) Error() string { return e.Message }
+
+// IsDuplicateError checks for duplicate acknowledgements, including wrapped errors.
+func IsDuplicateError(err error) bool {
+	var dup *duplicateError
+	return errors.As(err, &dup)
 }
 
-// RecordOptions configures Connection.Record.
-type RecordOptions struct {
-	// Status is StatusSuccess (default), StatusFailed or StatusError.
-	Status string
-	// Context values are sent as strings.
-	Context map[string]any
-	// Message is a string or map, as for ThreadStep.Success.
-	Message any
-	// IdempotencyKey defaults to a hash of the step name and context.
-	IdempotencyKey string
-	// ServiceName defaults to the connection's service name.
-	ServiceName string
-	Thread      RecordThreadOptions
-	// WaitFor waits for validation, as ReportOptions.WaitFor does.
-	WaitFor bool
-	// Timeout bounds the Engine response (default 10s, at most 5m).
-	Timeout time.Duration
-}
-
-// Record creates or resumes the thread for threadKey and records one step on
-// it in a single message. A thread can never be left without the step that
-// caused it, for example when the process closes between Thread and Step.
-// Use it when nothing else needs the thread handle.
-//
-// Like ThreadStep.Success, a duplicate returns both a result with Duplicate
-// set and an error for which IsDuplicateError is true.
-type recordParams struct {
-	threadKey string
-	stepName  string
-	status    string
-	opts      RecordOptions
-	timeout   time.Duration
-}
-
-func (c *Connection) Record(ctx context.Context, threadKey, stepName string, options ...RecordOptions) (*StepResult, error) {
-	params, err := c.validateRecordArgs(ctx, threadKey, stepName, options)
-	if err != nil {
-		return nil, err
+// report sends the completed scope exactly once. The key and ID paths share
+// the same transport and validation, without creating a thread in advance.
+func (s *Step) report(parent context.Context, sc *StepContext, timeout time.Duration) (*StepResult, error) {
+	if sc.err != nil {
+		return nil, sc.err
 	}
-	event, err := c.buildRecordEvent(params)
-	if err != nil {
-		return nil, err
-	}
-
+	event := s.buildEvent(sc, timeout)
 	key := asString(event[FieldIdempotencyKey])
-	timestamp := firstNonEmpty(asString(event[FieldFinishedAt]), asString(event[FieldStartedAt]))
-	resp, err := c.correlatedRequest(ctx, event, params.timeout)
+	stamp := asString(event[FieldFinishedAt])
+	resp, err := s.conn.correlatedRequest(parent, event, timeout)
+	var result *StepResult
 	if err != nil {
-		return handleRecordError(err, params.threadKey, params.stepName, params.status, key, timestamp, params.opts.WaitFor)
+		result, err = handleRecordError(err, s.threadKey, s.name, sc.status, key, stamp, s.opts.WaitFor)
+	} else {
+		result, err = buildRecordResult(resp, s.threadKey, s.name, sc.status, key, stamp, s.opts.WaitFor)
 	}
-	return buildRecordResult(resp, params.threadKey, params.stepName, params.status, key, timestamp, params.opts.WaitFor)
+	var requestErr *RequestError
+	if errors.As(err, &requestErr) {
+		requestErr.IdempotencyKey = key
+		requestErr.InvocationID = asString(event["invocationId"])
+	}
+	if result != nil && s.threadID != "" {
+		result.ThreadID = s.threadID
+	}
+	return result, err
 }
 
-func (c *Connection) validateRecordArgs(ctx context.Context, threadKey, stepName string, options []RecordOptions) (*recordParams, error) {
-	if err := validateContext(ctx); err != nil {
-		return nil, err
+func (s *Step) buildEvent(sc *StepContext, timeout time.Duration) map[string]any {
+	event := map[string]any{
+		FieldAction:     ActionRecordThreadEvent,
+		FieldStepName:   s.name,
+		FieldService:    firstNonEmpty(s.opts.ServiceName, s.conn.serviceName),
+		FieldStartedAt:  sc.started.UTC().Format(time.RFC3339Nano),
+		FieldFinishedAt: sc.finished.UTC().Format(time.RFC3339Nano),
+		FieldStatus:     sc.status,
+		FieldContext:    sc.context,
 	}
-	threadKey, err := normalizeThreadKey(threadKey)
-	if err != nil {
-		return nil, err
+	if s.threadKey != "" {
+		event["threadKey"] = s.threadKey
+		if defaults := s.opts.Thread; defaults != nil {
+			event["thread"] = buildRecordThreadFields(defaults)
+			event[FieldService] = firstNonEmpty(s.opts.ServiceName, defaults.ServiceName, s.conn.serviceName)
+		}
+	} else {
+		event[FieldThreadID] = s.threadID
 	}
-	stepName = strings.TrimSpace(stepName)
-	if stepName == "" {
-		return nil, fmt.Errorf("stepName must be a non-empty string")
+	if len(sc.metadata) > 0 {
+		event[FieldMetadata] = sc.metadata
 	}
-	if len(options) > 1 {
-		return nil, fmt.Errorf("Record accepts at most one RecordOptions value")
+	if len(sc.subSteps) > 0 {
+		event[FieldSubSteps] = sc.subSteps
 	}
-	var opts RecordOptions
-	if len(options) == 1 {
-		opts = options[0]
+	if s.opts.WaitFor {
+		event[ActionWaitFor] = true
+		event["timeoutMs"] = int((timeout + time.Millisecond - 1) / time.Millisecond)
 	}
-	status := firstNonEmpty(opts.Status, StatusSuccess)
-	if status != StatusSuccess && status != StatusFailed && status != StatusError {
-		return nil, fmt.Errorf("status must be %q, %q or %q", StatusSuccess, StatusFailed, StatusError)
+	if sc.invocationID != "" {
+		event["invocationId"] = sc.invocationID
 	}
-	if _, err := resolveThreadOptions([]ThreadOptions{{Refs: opts.Thread.Refs, Tags: opts.Thread.Tags}}); err != nil {
-		return nil, err
+	key := firstNonEmpty(sc.manualIdempotencyKey, sc.invocationID)
+	if key == "" {
+		key = sc.generateIdempotencyKey(s.name)
 	}
-	timeout, err := waitTimeout(opts.Timeout)
-	if err != nil {
-		return nil, err
-	}
-	if !c.IsConnected() {
-		return nil, fmt.Errorf("not connected. Call Connect() first")
-	}
-	return &recordParams{
-		threadKey: threadKey,
-		stepName:  stepName,
-		status:    status,
-		opts:      opts,
-		timeout:   timeout,
-	}, nil
+	event[FieldIdempotencyKey] = key
+	return event
 }
 
-func (c *Connection) buildRecordEvent(p *recordParams) (map[string]any, error) {
-	// Build the event exactly as thread.Step(...).Success() would.
-	step := newThreadStep(p.stepName, newThreadInstance(c, "", "", "", "", nil), firstNonEmpty(p.opts.ServiceName, c.serviceName))
-	if p.opts.Context != nil {
-		step.AddContext(p.opts.Context)
-	}
-	if p.opts.IdempotencyKey != "" {
-		step.IdempotencyKey(p.opts.IdempotencyKey)
-	}
-	if step.err != nil {
-		return nil, step.err
-	}
-	var messageOrData []any
-	if p.opts.Message != nil {
-		messageOrData = append(messageOrData, p.opts.Message)
-	}
-	if err := step.prepareReport(p.status, messageOrData...); err != nil {
-		return nil, err
-	}
-	event := make(map[string]any, len(step.event)+4)
-	for k, v := range step.event {
-		if k != FieldThreadID {
-			event[k] = v
+func (s *Step) consumeInvocation() string {
+	thread := s.thread
+	if s.threadKey != "" {
+		if existing, ok := s.conn.threadsByKey.Load(s.threadKey); ok {
+			thread = existing.(*ThreadInstance)
 		}
 	}
-	event["threadKey"] = p.threadKey
-	if thread := buildRecordThreadFields(&p.opts.Thread); len(thread) > 0 {
-		event["thread"] = thread
+	if thread == nil && s.threadID != "" {
+		if existing, ok := s.conn.threads.Load(s.threadID); ok {
+			thread = existing.(*ThreadInstance)
+		}
 	}
-	if p.opts.WaitFor {
-		event["waitFor"] = true
-		event["timeoutMs"] = int((p.timeout + time.Millisecond - 1) / time.Millisecond)
+	if thread != nil {
+		if grant, ok := thread.runtime().invocationGrants.LoadAndDelete(s.name); ok {
+			return grant.(*PermissionGrant).InvocationID
+		}
 	}
-	return event, nil
+	return ""
 }
 
-func buildRecordThreadFields(opts *RecordThreadOptions) map[string]any {
+func buildRecordThreadFields(opts *ThreadOptions) map[string]any {
 	thread := map[string]any{}
 	if opts.Label != "" {
 		thread["label"] = opts.Label
@@ -182,7 +137,6 @@ func buildRecordThreadFields(opts *RecordThreadOptions) map[string]any {
 func handleRecordError(err error, threadKey, stepName, status, key, timestamp string, waitFor bool) (*StepResult, error) {
 	var requestErr *RequestError
 	if errors.As(err, &requestErr) {
-		requestErr.IdempotencyKey = key
 		if asBool(requestErr.Response[FieldIsDuplicate]) && !waitFor {
 			return &StepResult{
 				StepName:       stepName,
@@ -194,12 +148,12 @@ func handleRecordError(err error, threadKey, stepName, status, key, timestamp st
 				Duplicate:      true,
 			}, &duplicateError{Message: requestErr.Message}
 		}
-		if asString(requestErr.Response[FieldMessage]) == "Thread ID is required" {
+		if threadKey != "" && asString(requestErr.Response[FieldMessage]) == "Thread ID is required" {
 			requestErr.Code = CodeUnsupportedEngine
-			requestErr.Message = "This Engine does not accept threadKey on steps; upgrade the Engine or use Thread then Step"
+			requestErr.Message = "This Engine does not support steps addressed by thread key"
 		}
 	}
-	return nil, fmt.Errorf("record step: %w", err)
+	return nil, err
 }
 
 func buildRecordResult(resp map[string]any, threadKey, stepName, status, key, timestamp string, waitFor bool) (*StepResult, error) {

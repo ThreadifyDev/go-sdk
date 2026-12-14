@@ -2,433 +2,277 @@ package threadify
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
-const testOrderID = "ORD-123"
+func successfulWork(*StepContext) error { return nil }
 
-func TestThreadStep_FluentChaining(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
+func acceptedStep(q map[string]any) map[string]any {
+	return map[string]any{FieldThreadID: "id", FieldStepID: "step1", "threadKey": q["threadKey"]}
+}
 
-	// Start a thread.
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-step-001",
-	})
-
-	ctx := context.Background()
-	thread, err := conn.Start(ctx, "")
-	if err != nil {
-		t.Fatalf("Start() error: %v", err)
+func TestOnlyScopedStepEntryPoints(t *testing.T) {
+	if _, ok := reflect.TypeOf((*Connection)(nil)).MethodByName("Record"); ok {
+		t.Fatal("Connection.Record must not remain available")
 	}
-
-	step := thread.Step("order_placed")
-	if step.err != nil {
-		t.Fatalf("Step() error: %v", step.err)
-	}
-
-	// Chain methods.
-	stepBuilt := step.
-		AddContext(map[string]any{"orderId": "ORD-123", "amount": 99.99}).
-		SubStep("validate_inventory", map[string]any{"items": 5})
-
-	// Verify chaining returned the same step.
-	if stepBuilt != step {
-		t.Error("expected chaining to return same step instance")
-	}
-
-	// Verify context.
-	stepCtx := step.GetContext()
-	if stepCtx["orderId"] != testOrderID {
-		t.Errorf("expected orderId %q, got %q", testOrderID, stepCtx["orderId"])
-	}
-	if stepCtx["amount"] != "99.99" {
-		t.Errorf("expected amount '99.99', got %q", stepCtx["amount"])
-	}
-
-	// Verify sub-steps.
-	if len(step.subSteps) != 1 {
-		t.Fatalf("expected 1 sub-step, got %d", len(step.subSteps))
-	}
-	if step.subSteps[0].Name != "validate_inventory" {
-		t.Errorf("expected sub-step name 'validate_inventory', got %q", step.subSteps[0].Name)
-	}
-	if step.subSteps[0].Status != StatusSuccess {
-		t.Errorf("expected sub-step status 'success', got %q", step.subSteps[0].Status)
+	for _, name := range []string{"Success", "Failed", "Error", "AddContext", "IdempotencyKey", "SubStep"} {
+		if _, ok := reflect.TypeOf((*Step)(nil)).MethodByName(name); ok {
+			t.Fatalf("manual step method %s must not remain available", name)
+		}
 	}
 }
 
-func TestThreadStep_ManualIdempotencyKey(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-idemp-001",
+func TestScopedStepReturnsTypedValueAndReportsOnce(t *testing.T) {
+	conn, et := connectEngine(t, acceptedStep)
+	thread := newThreadInstance(conn, "id", "", "", "", nil)
+	type ticket struct{ Secret string }
+	original := &ticket{"local only"}
+	start := time.Now()
+	result, err := RunStep(context.Background(), thread, "charge", func(sc *StepContext) (*ticket, error) {
+		sc.AddContext(map[string]any{"id": "ORD-123"})
+		sc.AddContext(map[string]any{"amount": 99.99})
+		sc.IdempotencyKey("manual-1")
+		sc.Success(map[string]any{"message": "paid", "details": "included"})
+		sc.SubStep("validate", map[string]any{"items": 5})
+		sc.SubStep("decline", nil, StatusFailed)
+		time.Sleep(2 * time.Millisecond)
+		if len(et.actions()) > 0 {
+			t.Fatal("sent before callback finished")
+		}
+		return original, nil
 	})
-
-	ctx := context.Background()
-	thread, err := conn.Start(ctx, "")
-	if err != nil {
-		t.Fatalf("Start() error: %v", err)
+	if err != nil || result != original {
+		t.Fatalf("value=%v error=%v", result, err)
 	}
-
-	step := thread.Step("payment_processed")
-	step.IdempotencyKey("custom-key-123")
-
-	key := step.generateIdempotencyKey()
-	if key != "custom-key-123" {
-		t.Errorf("expected manual key 'custom-key-123', got %q", key)
+	if got := et.actions(); !reflect.DeepEqual(got, []string{ActionRecordThreadEvent}) {
+		t.Fatal(got)
+	}
+	event := et.last()
+	if event[FieldThreadID] != "id" || event[FieldIdempotencyKey] != "manual-1" || event[FieldStatus] != StatusSuccess || event[FieldStepName] != "charge" {
+		t.Fatal(event)
+	}
+	if !reflect.DeepEqual(event[FieldContext], map[string]string{"id": "ORD-123", "amount": "99.99"}) {
+		t.Fatal(event)
+	}
+	if asMap(event[FieldMetadata])["details"] != "included" || strings.Contains(fmt.Sprint(event), original.Secret) {
+		t.Fatal(event)
+	}
+	if _, ok := event["refs"]; ok {
+		t.Fatal("step should not carry refs")
+	}
+	started, err := time.Parse(time.RFC3339Nano, asString(event[FieldStartedAt]))
+	if err != nil || started.Before(start) {
+		t.Fatal(event)
+	}
+	finished, err := time.Parse(time.RFC3339Nano, asString(event[FieldFinishedAt]))
+	if err != nil || finished.Sub(started) < time.Millisecond {
+		t.Fatal(event)
+	}
+	children := event[FieldSubSteps].([]map[string]any)
+	if len(children) != 2 || children[0][FieldStatus] != StatusSuccess || children[1][FieldStatus] != StatusFailed {
+		t.Fatal(children)
 	}
 }
 
-func TestThreadStep_AutoIdempotencyKey(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-auto-001",
-	})
-
-	ctx := context.Background()
-	thread, err := conn.Start(ctx, "")
-	if err != nil {
-		t.Fatalf("Start() error: %v", err)
-	}
-
-	// Same step name + same context should produce same key.
-	step1 := thread.Step("order_placed")
-	step1.AddContext(map[string]any{"orderId": testOrderID})
-	key1 := step1.generateIdempotencyKey()
-
-	step2 := thread.Step("order_placed")
-	step2.AddContext(map[string]any{"orderId": testOrderID})
-	key2 := step2.generateIdempotencyKey()
-
-	if key1 != key2 {
-		t.Errorf("same step+context should produce same key: %q vs %q", key1, key2)
-	}
-
-	// Different context should produce different key.
-	step3 := thread.Step("order_placed")
-	step3.AddContext(map[string]any{"orderId": "ORD-456"})
-	key3 := step3.generateIdempotencyKey()
-
-	if key1 == key3 {
-		t.Errorf("different context should produce different key: %q vs %q", key1, key3)
-	}
-
-	// Key should be 8 hex characters.
-	if len(key1) != 8 {
-		t.Errorf("expected 8-char hex key, got %d chars: %q", len(key1), key1)
+func TestScopedStepOutcomes(t *testing.T) {
+	workErr := errors.New("sensitive operation error")
+	for _, tt := range []struct {
+		name, status, message string
+		work                  func(*StepContext) error
+		wantErr               error
+	}{
+		{"default", StatusSuccess, "", successfulWork, nil},
+		{"unlabelled", StatusFailed, "", func(sc *StepContext) error { sc.Failed(); return nil }, nil},
+		{"custom", StatusSuccess, "Done", func(sc *StepContext) error { sc.Success("Done"); return nil }, nil},
+		{"business", StatusFailed, "Declined", func(sc *StepContext) error { sc.Failed("Declined"); return nil }, nil},
+		{"manual error", StatusError, "Offline", func(sc *StepContext) error { sc.Error("Offline"); return nil }, nil},
+		{"automatic", StatusError, "Operation errored", func(*StepContext) error { return workErr }, workErr},
+		{"after success", StatusError, "Operation errored", func(sc *StepContext) error { sc.Success("Done"); return workErr }, workErr},
+		{"custom error", StatusError, "Unavailable", func(sc *StepContext) error { sc.Failed("Unavailable"); return workErr }, workErr},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			conn, et := connectEngine(t, acceptedStep)
+			result, err := conn.StepByID("id", "charge").RunWithResult(context.Background(), tt.work)
+			if err != tt.wantErr || result == nil || result.Status != tt.status || result.ThreadID != "id" || result.StepName != "charge" || result.Duplicate || result.StepID != "step1" {
+				t.Fatalf("result=%+v, err=%v", result, err)
+			}
+			event := et.last()
+			if len(et.actions()) != 1 || event[FieldThreadID] != "id" || event["threadKey"] != nil || event[FieldStatus] != tt.status {
+				t.Fatal(event)
+			}
+			if asString(asMap(event[FieldMetadata])[FieldMessage]) != tt.message || strings.Contains(fmt.Sprint(event), workErr.Error()) {
+				t.Fatal(event)
+			}
+		})
 	}
 }
 
-func TestThreadStep_Success(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-success-001",
+func TestScopedStepSubsteps(t *testing.T) {
+	conn, et := connectEngine(t, acceptedStep)
+	workErr := errors.New("sensitive")
+	err := conn.Step("order:1", "pay").Run(context.Background(), func(sc *StepContext) error {
+		if err := sc.Step("check", func(child *StepContext) error {
+			child.AddContext(map[string]any{"risk": 2})
+			child.Success("OK")
+			if child.Step("too deep", successfulWork) == nil {
+				t.Fatal("unexpected deep nesting")
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := sc.Step("decline", func(child *StepContext) error { child.Failed("Declined"); return nil }); err != nil {
+			return err
+		}
+		if err := sc.Step("retry", func(child *StepContext) error { return workErr }); err != workErr {
+			t.Fatalf("lost child error: %v", err)
+		}
+		if len(et.actions()) != 0 {
+			t.Fatal("child sent its own request")
+		}
+		return nil
 	})
-
-	ctx := context.Background()
-	thread, err := conn.Start(ctx, "")
 	if err != nil {
-		t.Fatalf("Start() error: %v", err)
+		t.Fatal(err)
 	}
-
-	step := thread.Step("order_placed")
-	step.AddContext(map[string]any{"orderId": testOrderID})
-
-	// Enqueue recordThreadEvent response.
-	mt.enqueueResponse(map[string]any{
-		"action": "recordThreadEvent",
-		"status": "success",
-	})
-
-	result, err := step.Success(ctx, "Order placed successfully")
-	if err != nil {
-		t.Fatalf("Success() error: %v", err)
+	event := et.last()
+	children := event[FieldSubSteps].([]map[string]any)
+	if len(et.actions()) != 1 || event[FieldStatus] != StatusSuccess || len(children) != 3 || len(event[FieldContext].(map[string]string)) != 0 {
+		t.Fatal(event)
 	}
-
-	if result.StepName != "order_placed" {
-		t.Errorf("expected stepName 'order_placed', got %q", result.StepName)
+	for i, want := range []struct{ status, message string }{{"success", "OK"}, {"failed", "Declined"}, {"failed", "Operation errored"}} {
+		child := children[i]
+		payload := asMap(child[FieldPayload])
+		if child[FieldStatus] != want.status || payload[FieldMessage] != want.message || payload["duration"] == nil || asString(child[FieldRecordedAt]) == "" {
+			t.Fatal(child)
+		}
 	}
-	if result.ThreadID != "thread-success-001" {
-		t.Errorf("expected threadId 'thread-success-001', got %q", result.ThreadID)
-	}
-	if result.Status != StatusSuccess {
-		t.Errorf("expected status 'success', got %q", result.Status)
-	}
-	if result.Duplicate {
-		t.Error("expected non-duplicate result")
-	}
-
-	sent := mt.getSent()
-	recordMsg := sent[len(sent)-1]
-	if recordMsg["action"] != "recordThreadEvent" {
-		t.Fatalf("expected recordThreadEvent, got %v", recordMsg["action"])
-	}
-	if _, ok := recordMsg["refs"]; ok {
-		t.Errorf("did not expect refs on step event payload, got %v", recordMsg["refs"])
+	if !reflect.DeepEqual(asMap(children[0][FieldPayload])[FieldContext], map[string]string{"risk": "2"}) {
+		t.Fatal(children)
 	}
 }
 
-func TestThreadStep_Failed(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-failed-001",
+func TestScopedStepPanicPreserved(t *testing.T) {
+	panicValue := errors.New("private panic")
+	conn, et := connectEngine(t, func(map[string]any) map[string]any {
+		return map[string]any{FieldStatus: StatusError, FieldMessage: "report rejected"}
 	})
-
-	ctx := context.Background()
-	thread, err := conn.Start(ctx, "")
-	if err != nil {
-		t.Fatalf("Start() error: %v", err)
-	}
-
-	step := thread.Step("payment_processed")
-
-	mt.enqueueResponse(map[string]any{
-		"action": "recordThreadEvent",
-		"status": "success",
+	defer func() {
+		if got := recover(); got != panicValue {
+			t.Fatalf("unexpected panic %v", got)
+		}
+		event := et.last()
+		if len(et.actions()) != 1 || event[FieldStatus] != StatusError || strings.Contains(fmt.Sprint(event), panicValue.Error()) {
+			t.Fatal(event)
+		}
+		child := event[FieldSubSteps].([]map[string]any)[0]
+		if child[FieldStatus] != StatusFailed {
+			t.Fatal(child)
+		}
+	}()
+	_ = conn.Step("order", "pay").Run(context.Background(), func(sc *StepContext) error {
+		return sc.Step("nested", func(*StepContext) error { panic(panicValue) })
 	})
+}
 
-	result, err := step.Failed(ctx, "Payment gateway timeout")
-	if err != nil {
-		t.Fatalf("Failed() error: %v", err)
+func TestScopedStepReportFailureDoesNotRepeatWork(t *testing.T) {
+	conn, et := connectEngine(t, func(map[string]any) map[string]any {
+		return map[string]any{FieldStatus: StatusError, FieldMessage: "denied"}
+	})
+	step := conn.Step("order", "pay")
+	var failed *StepReportError
+	called := 0
+	v, err := RunStepAs(context.Background(), step, func(sc *StepContext) (int, error) { called++; return 42, nil })
+	if !errors.As(err, &failed) || v != 42 || called != 1 || len(et.actions()) != 1 || et.last()[FieldStatus] != StatusSuccess {
+		t.Fatalf("v=%v err=%v event=%v", v, err, et.last())
 	}
-
-	if result.Status != StatusFailed {
-		t.Errorf("expected status 'failed', got %q", result.Status)
+	workErr := errors.New("operation failed")
+	err = step.Run(context.Background(), func(*StepContext) error { return workErr })
+	if !errors.Is(err, workErr) || !errors.As(err, &failed) || len(et.actions()) != 2 || et.last()[FieldStatus] != StatusError {
+		t.Fatalf("lost error: %v", err)
 	}
 }
 
-func TestThreadStep_Error(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-error-001",
-	})
-
-	ctx := context.Background()
-	thread, err := conn.Start(ctx, "")
-	if err != nil {
-		t.Fatalf("Start() error: %v", err)
+func TestScopedStepInvalidContextDoesNotSend(t *testing.T) {
+	conn, et := connectEngine(t, acceptedStep)
+	for _, set := range []func(sc *StepContext){
+		func(sc *StepContext) { sc.SubStep("bad", nil, "invalid_status") },
+		func(sc *StepContext) { sc.SubStep("", nil) },
+		func(sc *StepContext) { sc.IdempotencyKey("") },
+		func(sc *StepContext) { sc.Success(12) },
+		func(sc *StepContext) { sc.Failed("a", "b") },
+	} {
+		if err := conn.Step("order", "pay").Run(context.Background(), func(sc *StepContext) error { set(sc); return nil }); err == nil {
+			t.Fatal("invalid step accepted")
+		}
 	}
-
-	step := thread.Step("service_call")
-
-	mt.enqueueResponse(map[string]any{
-		"action": "recordThreadEvent",
-		"status": "success",
-	})
-
-	result, err := step.Error(ctx, "Service unavailable")
-	if err != nil {
-		t.Fatalf("Error() error: %v", err)
-	}
-
-	if result.Status != StatusError {
-		t.Errorf("expected status 'error', got %q", result.Status)
+	if len(et.actions()) > 0 {
+		t.Fatal(et.actions())
 	}
 }
 
-func TestThreadStep_DuplicateDetection(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-dup-001",
-	})
-
-	ctx := context.Background()
-	thread, err := conn.Start(ctx, "")
-	if err != nil {
-		t.Fatalf("Start() error: %v", err)
+func TestScopedStepIdempotencyAndIsolation(t *testing.T) {
+	conn, et := connectEngine(t, acceptedStep)
+	step := conn.Step("order", "charge")
+	getKey := func(id string) string {
+		result, err := step.RunWithResult(context.Background(), func(sc *StepContext) error {
+			sc.AddContext(map[string]any{"orderId": id})
+			return nil
+		})
+		if err != nil || result.IdempotencyKey != et.last()[FieldIdempotencyKey] {
+			t.Fatal(err)
+		}
+		return result.IdempotencyKey
 	}
-
-	step := thread.Step("order_placed")
-
-	mt.enqueueResponse(map[string]any{
-		"action":      "recordThreadEvent",
-		"status":      "error",
-		"isDuplicate": true,
-		"message":     "Duplicate step detected",
-	})
-
-	result, err := step.Success(ctx)
-	if err == nil {
-		t.Fatal("expected duplicate error")
+	first := getKey("ORD-123")
+	if len(first) != 8 || getKey("ORD-123") != first || getKey("ORD-456") == first {
+		t.Fatal("unstable key")
 	}
-
-	if !IsDuplicateError(err) {
-		t.Errorf("expected IsDuplicateError to be true, got false")
+	if err := step.Run(context.Background(), successfulWork); err != nil {
+		t.Fatal(err)
 	}
-
-	if result == nil {
-		t.Fatal("expected result even for duplicate")
-	}
-
-	if !result.Duplicate {
-		t.Error("expected duplicate=true on result")
+	if len(et.last()[FieldContext].(map[string]string)) != 0 {
+		t.Fatal("context leaked across executions")
 	}
 }
 
-func TestThreadStep_EmptyStepName(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-empty-001",
+func TestScopedStepCancelledDuringWork(t *testing.T) {
+	conn, et := connectEngine(t, acceptedStep)
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err := conn.Step("order", "pay").Run(parent, func(sc *StepContext) error {
+		cancel()
+		return sc.Err()
 	})
-
-	ctx := context.Background()
-	thread, err := conn.Start(ctx, "")
-	if err != nil {
-		t.Fatalf("Start() error: %v", err)
-	}
-
-	step := thread.Step("")
-	if step.err == nil {
-		t.Error("expected error for empty step name")
+	if err != context.Canceled || len(et.actions()) != 1 || et.last()[FieldStatus] != StatusError {
+		t.Fatal(err, et.actions())
 	}
 }
 
-func TestThreadStep_SubStepStatuses(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-substep-001",
+func TestScopedStepConcurrentChildren(t *testing.T) {
+	conn, et := connectEngine(t, acceptedStep)
+	err := conn.Step("order", "concurrent").Run(context.Background(), func(sc *StepContext) error {
+		var group sync.WaitGroup
+		for i := 0; i < 10; i++ {
+			group.Go(func() {
+				name := fmt.Sprintf("child-%d", i)
+				sc.AddContext(map[string]any{name: i})
+				if err := sc.Step(name, successfulWork); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		group.Wait()
+		return nil
 	})
-
-	ctx := context.Background()
-	thread, err := conn.Start(ctx, "")
-	if err != nil {
-		t.Fatalf("Start() error: %v", err)
-	}
-
-	step := thread.Step("process_order")
-	step.SubStep("validate", nil) // default success
-	step.SubStep("calculate_tax", map[string]any{"amount": 12.50}, "success")
-	step.SubStep("apply_discount", map[string]any{"error": "Invalid coupon"}, "failed")
-
-	if len(step.subSteps) != 3 {
-		t.Fatalf("expected 3 sub-steps, got %d", len(step.subSteps))
-	}
-
-	if step.subSteps[0].Status != StatusSuccess {
-		t.Errorf("expected default sub-step status 'success', got %q", step.subSteps[0].Status)
-	}
-	if step.subSteps[2].Status != StatusFailed {
-		t.Errorf("expected sub-step status 'failed', got %q", step.subSteps[2].Status)
-	}
-}
-
-func TestThreadStep_SubStepInvalidStatus(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-substep-inv-001",
-	})
-
-	ctx := context.Background()
-	thread, _ := conn.Start(ctx, "")
-	step := thread.Step("process")
-
-	// Should not panic, but store error.
-	step.SubStep("bad", nil, "invalid_status")
-
-	// Trigger send to check error.
-	_, err := step.Success(ctx)
-	if err == nil {
-		t.Error("expected error for invalid sub-step status")
-	}
-	if err.Error() != `sub-step status must be either "success" or "failed"` {
-		t.Errorf("unexpected error message: %v", err)
-	}
-}
-
-func TestThreadStep_IdempotencyKeyErrorOnEmpty(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-panic-001",
-	})
-
-	ctx := context.Background()
-	thread, _ := conn.Start(ctx, "")
-	step := thread.Step("test")
-
-	// Should not panic, but store error.
-	step.IdempotencyKey("")
-
-	_, err := step.Success(ctx)
-	if err == nil {
-		t.Error("expected error for empty idempotency key")
-	}
-	if err.Error() != "idempotency key must be a non-empty string" {
-		t.Errorf("unexpected error message: %v", err)
-	}
-}
-
-func TestThreadStep_MessageAsMapData(t *testing.T) {
-	conn, mt := newTestConnection(t)
-	defer func() { _ = conn.Close() }()
-
-	mt.enqueueResponse(map[string]any{
-		"action":   "startThread",
-		"status":   "success",
-		"threadId": "thread-mapdata-001",
-	})
-
-	ctx := context.Background()
-	thread, _ := conn.Start(ctx, "")
-	step := thread.Step("order_placed")
-
-	mt.enqueueResponse(map[string]any{
-		"action": "recordThreadEvent",
-		"status": "success",
-	})
-
-	result, err := step.Success(ctx, map[string]any{
-		"message": "Order placed",
-		"orderId": "ORD-123",
-	})
-	if err != nil {
-		t.Fatalf("Success() error: %v", err)
-	}
-
-	if result.Status != StatusSuccess {
-		t.Errorf("expected status 'success', got %q", result.Status)
+	if err != nil || len(et.actions()) != 1 || len(et.last()[FieldSubSteps].([]map[string]any)) != 10 {
+		t.Fatal(err, et.last())
 	}
 }
 
@@ -687,5 +531,43 @@ func TestThreadInstance_WaitFor_EmptyStepName(t *testing.T) {
 	_, err := thread.WaitForNotification(ctx, "", nil)
 	if err == nil {
 		t.Error("expected error for empty step name")
+	}
+}
+
+func TestScopedStepReservesGrantBeforeCallback(t *testing.T) {
+	conn, et := connectEngine(t, func(q map[string]any) map[string]any {
+		if q[FieldAction] == ActionCan {
+			return map[string]any{"decision": "allowed", "invocationId": q["invocationId"]}
+		}
+		return acceptedStep(q)
+	})
+	ctx := context.Background()
+	thread, err := conn.Thread(ctx, "order")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []*Step{thread.Step("pay"), conn.Step("order", "pay"), conn.StepByID("id", "pay")} {
+		grant, err := thread.Can(ctx, "pay", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := step.Run(ctx, nil); err == nil {
+			t.Fatal("expected preflight failure")
+		}
+		err = step.Run(ctx, func(*StepContext) error {
+			if err := thread.Step("pay").Run(ctx, successfulWork); err != nil {
+				return err
+			}
+			if et.last()["invocationId"] != nil {
+				t.Fatal("later callback consumed the grant")
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if et.last()["invocationId"] != grant.InvocationID || et.last()[FieldIdempotencyKey] != grant.InvocationID {
+			t.Fatal(et.last())
+		}
 	}
 }

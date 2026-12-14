@@ -86,10 +86,14 @@ func TestParityPermissionAndValidation(t *testing.T) {
 	}
 	start := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	end := start.Add(3 * time.Second)
-	step := thread.Step("charge").RecordedTimes(start, end)
+	step := thread.Step("charge")
 	results := make(chan *StepResult, 1)
 	go func() {
-		r, e := step.Success(context.Background(), "done", ReportOptions{WaitFor: true})
+		r, e := step.WithOptions(ReportOptions{WaitFor: true}).RunWithResult(context.Background(), func(sc *StepContext) error {
+			sc.RecordedTimes(start, end)
+			sc.Success("done")
+			return nil
+		})
 		results <- r
 		errs <- e
 	}()
@@ -221,7 +225,10 @@ func TestParityWrongInvocationAndDuplicateValidation(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	step := thread.Step("charge")
-	go func() { _, err := step.Success(context.Background(), ReportOptions{WaitFor: true}); errs <- err }()
+	go func() {
+		_, err := step.WithOptions(ReportOptions{WaitFor: true}).RunWithResult(context.Background(), successfulWork)
+		errs <- err
+	}()
 	req = nextParityRequest(t, mt, "recordThreadEvent", 0)
 	parityReply(mt, req, map[string]any{"status": "error", "isDuplicate": true, "message": "duplicate"})
 	if err := <-errs; !errors.As(err, &detail) || detail.Code != "THREADIFY_REQUEST_FAILED" || detail.IdempotencyKey != req[FieldIdempotencyKey] {

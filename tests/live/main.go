@@ -41,7 +41,11 @@ func recordCharge(ctx context.Context, thread *threadify.ThreadInstance) (*threa
 	if _, err := thread.Can(ctx, "charge", nil); err != nil {
 		return nil, err
 	}
-	result, err := thread.Step("charge").AddContext(map[string]any{"amount": 42}).Success(ctx, "charged", threadify.ReportOptions{WaitFor: true})
+	result, err := thread.Step("charge").WithOptions(threadify.ReportOptions{WaitFor: true}).RunWithResult(ctx, func(sc *threadify.StepContext) error {
+		sc.AddContext(map[string]any{"amount": 42})
+		sc.Success("charged")
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}

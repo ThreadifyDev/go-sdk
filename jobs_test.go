@@ -74,6 +74,10 @@ func startMockAppJobEngine(t *testing.T, handler func(send func(map[string]any),
 				})
 				continue
 			}
+			if action == ActionJobStepLoad && asInt(msg["seq"]) == 0 {
+				send(map[string]any{FieldAction: action, FieldStatus: StatusSuccess, "requestId": msg["requestId"], "hit": false})
+				continue
+			}
 			if handler != nil {
 				handler(send, msg)
 			}
@@ -126,7 +130,7 @@ func waitUntil(t *testing.T, timeout time.Duration, cond func() bool, desc strin
 func TestAppJobLifecycleCheckpointReplayAndOutput(t *testing.T) {
 	var completedMu sync.Mutex
 	var completedMsg map[string]any
-	var saveMsg map[string]any
+	var saveMsg, rootMsg map[string]any
 
 	eng := startMockAppJobEngine(t, func(send func(map[string]any), msg map[string]any) {
 		reqID := asString(msg["requestId"])
@@ -159,7 +163,11 @@ func TestAppJobLifecycleCheckpointReplayAndOutput(t *testing.T) {
 			send(resp)
 		case ActionJobStepSave:
 			completedMu.Lock()
-			saveMsg = msg
+			if asInt(msg["seq"]) == 0 {
+				rootMsg = msg
+			} else {
+				saveMsg = msg
+			}
 			completedMu.Unlock()
 			send(map[string]any{
 				FieldAction: ActionJobStepSave,
@@ -188,7 +196,8 @@ func TestAppJobLifecycleCheckpointReplayAndOutput(t *testing.T) {
 		OK bool   `json:"ok"`
 	}
 
-	fulfill := Job{
+	fulfill := StepDefinition{
+		TriggerOnly: true,
 		Name:        "fulfill_paid_order",
 		Description: "Reserve stock and dispatch",
 		Version:     "3",
@@ -197,8 +206,8 @@ func TestAppJobLifecycleCheckpointReplayAndOutput(t *testing.T) {
 			"type":     "object",
 			"required": []string{"orderId"},
 		},
-		Retries: &JobRetryOptions{Attempts: 4, Backoff: 10 * time.Second},
-		Run: func(ctx *JobContext) (any, error) {
+		Retries: &StepRetryOptions{Attempts: 4, Backoff: 10 * time.Second},
+		Run: func(ctx *TriggeredStepContext) (any, error) {
 			if ctx.Run.ID != "run-1" || ctx.Run.Attempt != 2 || ctx.Run.Version != "3" {
 				t.Errorf("unexpected run meta: %+v", ctx.Run)
 			}
@@ -212,7 +221,7 @@ func TestAppJobLifecycleCheckpointReplayAndOutput(t *testing.T) {
 			res, err := StepAs(ctx, "inventory_reserved", func(_ context.Context) (reservationResult, error) {
 				step1Ran.Store(true)
 				return reservationResult{ID: "res-fresh", OK: true}, nil
-			}, JobStepOptions{
+			}, CheckpointOptions{
 				Refs: func(r any) (map[string]string, error) {
 					return map[string]string{"reservation_id": asString(asMap(r)["id"])}, nil
 				},
@@ -227,7 +236,7 @@ func TestAppJobLifecycleCheckpointReplayAndOutput(t *testing.T) {
 			shipment, err := ctx.Step("shipment_dispatched", func(_ context.Context) (any, error) {
 				step2Ran.Store(true)
 				return map[string]any{"trackingNumber": "TRK-42", "reservationId": res.ID}, nil
-			}, JobStepOptions{
+			}, CheckpointOptions{
 				Refs: func(r any) (map[string]string, error) {
 					return map[string]string{"tracking_no": asString(asMap(r)["trackingNumber"])}, nil
 				},
@@ -242,8 +251,8 @@ func TestAppJobLifecycleCheckpointReplayAndOutput(t *testing.T) {
 
 	conn, err := Connect(context.Background(), eng.server.URL, "test-key",
 		WithServiceName("order-service"),
-		WithJobs(fulfill),
-		WithJobConcurrency(5),
+		WithSteps(fulfill),
+		WithStepConcurrency(5),
 	)
 	if err != nil {
 		t.Fatalf("Connect failed: %v", err)
@@ -297,11 +306,14 @@ func TestAppJobLifecycleCheckpointReplayAndOutput(t *testing.T) {
 
 	completedMu.Lock()
 	gotResult := completedMsg["result"]
-	gotSave := saveMsg
+	gotSave, root := saveMsg, rootMsg
 	completedMu.Unlock()
 
 	if !reflect.DeepEqual(gotResult, map[string]any{"trackingNumber": "TRK-42"}) {
 		t.Fatalf("unexpected job_complete result: %#v", gotResult)
+	}
+	if asString(root[FieldStepName]) != "fulfill_paid_order" {
+		t.Fatalf("missing named step: %v", root)
 	}
 	if asString(gotSave[FieldStepName]) != "shipment_dispatched" {
 		t.Fatalf("unexpected stepName: %v", gotSave[FieldStepName])
@@ -340,15 +352,17 @@ func TestAppJobNonRetryableErrorAndGracefulShutdownRelease(t *testing.T) {
 	slowStarted := make(chan struct{})
 	var slowCanceled atomic.Bool
 
-	nonRetryJob := Job{
-		Name: "out_of_stock",
-		Run: func(_ *JobContext) (any, error) {
+	nonRetryJob := StepDefinition{
+		TriggerOnly: true,
+		Name:        "out_of_stock",
+		Run: func(_ *TriggeredStepContext) (any, error) {
 			return nil, NewNonRetryableError("Out of stock")
 		},
 	}
-	slowJob := Job{
-		Name: "slow_worker",
-		Run: func(ctx *JobContext) (any, error) {
+	slowJob := StepDefinition{
+		TriggerOnly: true,
+		Name:        "slow_worker",
+		Run: func(ctx *TriggeredStepContext) (any, error) {
 			close(slowStarted)
 			select {
 			case <-ctx.Context().Done():
@@ -362,8 +376,8 @@ func TestAppJobNonRetryableErrorAndGracefulShutdownRelease(t *testing.T) {
 
 	conn, err := Connect(context.Background(), eng.server.URL, "test-key",
 		WithServiceName("order-service"),
-		WithJobs(nonRetryJob, slowJob),
-		WithJobConcurrency(4),
+		WithSteps(nonRetryJob, slowJob),
+		WithStepConcurrency(4),
 	)
 	if err != nil {
 		t.Fatalf("Connect failed: %v", err)
@@ -426,9 +440,10 @@ func TestAppJobHeartbeatLeaseLostCancelsRun(t *testing.T) {
 	})
 
 	stepErrCh := make(chan error, 1)
-	hbJob := Job{
-		Name: "hb_job",
-		Run: func(ctx *JobContext) (any, error) {
+	hbJob := StepDefinition{
+		TriggerOnly: true,
+		Name:        "hb_job",
+		Run: func(ctx *TriggeredStepContext) (any, error) {
 			<-ctx.Context().Done()
 			_, err := ctx.Step("after_loss", func(_ context.Context) (any, error) {
 				return "never", nil
@@ -440,7 +455,7 @@ func TestAppJobHeartbeatLeaseLostCancelsRun(t *testing.T) {
 
 	conn, err := Connect(context.Background(), eng.server.URL, "test-key",
 		WithServiceName("order-service"),
-		WithJobs(hbJob),
+		WithSteps(hbJob),
 	)
 	if err != nil {
 		t.Fatalf("Connect failed: %v", err)
@@ -474,17 +489,21 @@ func TestAppJobHeartbeatLeaseLostCancelsRun(t *testing.T) {
 }
 
 func TestAppJobValidationConflictsAndConcurrencyLimit(t *testing.T) {
-	if _, err := Connect(context.Background(), "https://engine.test", "k", WithJobs(Job{Run: func(*JobContext) (any, error) { return nil, nil }})); err == nil {
+	if _, err := compileJob(&StepDefinition{Name: "no_flag", Run: func(*TriggeredStepContext) (any, error) { return nil, nil }}); err == nil {
+		t.Fatal("expected TriggerOnly validation")
+	}
+
+	if _, err := Connect(context.Background(), "https://engine.test", "k", WithSteps(StepDefinition{TriggerOnly: true, Run: func(*TriggeredStepContext) (any, error) { return nil, nil }})); err == nil {
 		t.Fatal("expected error for empty job name")
 	}
-	if _, err := Connect(context.Background(), "https://engine.test", "k", WithJobs(Job{Name: "no_run"})); err == nil {
+	if _, err := Connect(context.Background(), "https://engine.test", "k", WithSteps(StepDefinition{TriggerOnly: true, Name: "no_run"})); err == nil {
 		t.Fatal("expected error for nil Run")
 	}
 
-	j1 := Job{Name: "dup_job", Run: func(*JobContext) (any, error) { return nil, nil }}
-	j2 := Job{Name: "dup_job", Run: func(*JobContext) (any, error) { return nil, nil }}
-	if _, err := Connect(context.Background(), "https://engine.test", "k", WithJobs(j1, j2)); err == nil || !strings.Contains(err.Error(), "duplicate job name") {
-		t.Fatalf("expected duplicate job name error, got %v", err)
+	j1 := StepDefinition{TriggerOnly: true, Name: "dup_job", Run: func(*TriggeredStepContext) (any, error) { return nil, nil }}
+	j2 := StepDefinition{TriggerOnly: true, Name: "dup_job", Run: func(*TriggeredStepContext) (any, error) { return nil, nil }}
+	if _, err := Connect(context.Background(), "https://engine.test", "k", WithSteps(j1, j2)); err == nil || !strings.Contains(err.Error(), "duplicate step name") {
+		t.Fatalf("expected duplicate step name error, got %v", err)
 	}
 
 	// Engine name conflict rejects Connect()
@@ -499,7 +518,7 @@ func TestAppJobValidationConflictsAndConcurrencyLimit(t *testing.T) {
 			})
 		}
 	})
-	if _, err := Connect(context.Background(), conflictEng.server.URL, "k", WithJobs(j1)); err == nil || !strings.Contains(err.Error(), "already defined as a hosted job") {
+	if _, err := Connect(context.Background(), conflictEng.server.URL, "k", WithSteps(j1)); err == nil || !strings.Contains(err.Error(), "already defined as a hosted job") {
 		t.Fatalf("expected conflict error from Connect, got %v", err)
 	}
 
@@ -524,9 +543,10 @@ func TestAppJobValidationConflictsAndConcurrencyLimit(t *testing.T) {
 		}
 	})
 
-	oneJob := Job{
-		Name: "one_at_a_time",
-		Run: func(_ *JobContext) (any, error) {
+	oneJob := StepDefinition{
+		TriggerOnly: true,
+		Name:        "one_at_a_time",
+		Run: func(_ *TriggeredStepContext) (any, error) {
 			select {
 			case <-started:
 			default:
@@ -537,11 +557,11 @@ func TestAppJobValidationConflictsAndConcurrencyLimit(t *testing.T) {
 		},
 	}
 	factory := Create(&Config{
-		EngineURL:      eng.server.URL,
-		APIKey:         "k",
-		ServiceName:    "svc",
-		Jobs:           []Job{oneJob},
-		JobConcurrency: 1,
+		EngineURL:       eng.server.URL,
+		APIKey:          "k",
+		ServiceName:     "svc",
+		Steps:           []StepDefinition{oneJob},
+		StepConcurrency: 1,
 	})
 	conn, err := factory.Connect(context.Background())
 	if err != nil {

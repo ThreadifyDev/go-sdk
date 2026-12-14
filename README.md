@@ -30,17 +30,11 @@ func main() {
     if err != nil { log.Fatal(err) }
     defer conn.Close()
 
-    // Use the application's order ID, stable across requests and workers.
-    thread, err := conn.Thread(ctx, "order:ORD-123", threadify.ThreadOptions{
-        Label: "Order processing",
-        Rulebook: "order_flow",
-        Refs: map[string]string{"customerId": "CUSTOMER-42"},
+    // Resolve the order and send one completed step when the callback exits.
+    err = conn.Step("order:ORD-123", "order_received").Run(ctx, func(sc *threadify.StepContext) error {
+        sc.AddContext(map[string]any{"amount": 99.99})
+        return nil
     })
-    if err != nil { log.Fatal(err) }
-
-    _, err = thread.Step("payment_processed").
-        AddContext(map[string]any{"amount": 99.99}).
-        Success(ctx)
     if err != nil { log.Fatal(err) }
 }
 ```
@@ -60,8 +54,8 @@ conn, err := threadify.Connect(ctx, "https://threadify.example.com", apiKey,
 
 `WithTransport("grpc")` and `Config{Transport: "grpc"}` select the same transport.
 WebSocket remains the default during migration. A failed gRPC connection never
-falls back or replays an operation automatically. Thread, step, permission and
-wait methods keep their existing API; archived reads still use GraphQL.
+falls back or replays an operation automatically. Both transports use the same step API.
+Archived reads still use GraphQL.
 
 The Engine ingress must support native HTTP/2 gRPC at
 `/threadify.v1.ThreadifyService/*` under the supplied URL prefix. `https://` uses
@@ -114,7 +108,10 @@ if err != nil { log.Fatal(err) }
 // A later request or worker only needs the key.
 thread, err = conn.Thread(ctx, "session:SESSION-123")
 if err != nil { log.Fatal(err) }
-_, err = thread.Step("tool_call").AddContext(map[string]any{"tool": "search"}).Success(ctx)
+err = thread.Step("tool_call").Run(ctx, func(sc *threadify.StepContext) error {
+    sc.AddContext(map[string]any{"tool": "search"})
+    return nil
+})
 ```
 
 Existing threads return their stored rulebook and pinned version, label, refs, and
@@ -168,31 +165,107 @@ if err != nil {
 }
 ```
 
-### 4. Record Steps
+### 4. Run a step
 
-Record steps in a thread's lifecycle. Add thread refs on the thread, and keep step data on the step.
+Use `conn.Step(key, name)` to create or resume a thread in the final report.
+Use `thread.Step(name)` on a resolved thread, or `conn.StepByID(id, name)`
+when you already know its internal ID and have write access. The ID form
+only writes to an existing thread. All three accept the same callback.
 
 ```go
-err := thread.AddRefs(ctx, map[string]string{
-    "orderId": "ORD-999",
+err := conn.Step("order:ORD-123", "ship").Run(ctx, func(sc *threadify.StepContext) error {
+    shipment, err := dispatch(sc, order)
+    if err != nil { return err }
+    if shipment.Declined {
+        sc.Failed("Dispatch declined")
+        return nil
+    }
+    sc.AddContext(map[string]any{"trackingNumber": shipment.TrackingNumber})
+    sc.Success("Order shipped")
+    return nil
 })
-if err != nil {
-    log.Fatal(err)
-}
-
-step := thread.Step("order_shipped")
-
-_, err = step.
-    AddContext(map[string]any{
-        "trackingNumber": "TRK123456",
-        "carrier":        "FedEx",
-    }).
-    Success(ctx, "Order has been shipped successfully")
-
-if err != nil {
-    log.Fatal(err)
-}
 ```
+
+`StepContext` embeds `context.Context`. Pass it to existing Go functions.
+The SDK starts timing on entry. It sends one report after the callback exits,
+including the context fields and any sub-steps. A normal return defaults to
+success. `sc.Success`, `sc.Failed` and `sc.Error` only set the local outcome and
+accept a message or a `map[string]any`. A returned error or panic overrides
+the outcome to `error` and propagates to the caller. The default message is
+`Operation errored`. Supply safe text with `sc.Failed` or `sc.Error` to
+override it. Raw errors, panic values and callback results stay local.
+
+Use `sc.Step` for an explicitly timed child. Each child becomes one detail
+on the parent, with a duration in milliseconds. Child errors return to the
+callback. Returning that error also fails the parent. Children cannot have
+further children. Wait for any concurrent work before returning.
+
+```go
+err := thread.Step("checkout").Run(ctx, func(sc *threadify.StepContext) error {
+    return sc.Step("check_stock", func(child *threadify.StepContext) error {
+        return checkStock(child, order)
+    })
+})
+```
+
+For a typed application result, use `RunStep` with a thread, or
+`RunStepAs` with a prepared step such as `conn.Step(key, name)`.
+
+```go
+payment, err := threadify.RunStep(ctx, thread, "payment", func(sc *threadify.StepContext) (Payment, error) {
+    return charge(sc, order)
+})
+```
+
+Use `RunWithResult` instead of `Run` for the Engine acknowledgement.
+Use `.WithOptions(threadify.ReportOptions{...})` before running to set
+`WaitFor`, `Timeout`, `ServiceName`, or key-only creation defaults in
+`Thread: &threadify.ThreadOptions{...}`. To check permission before work,
+resolve the thread first and use `Can`. The next matching step claims that
+grant on callback entry. Override the report's deduplication key with
+`sc.IdempotencyKey("payment:attempt-2")` when needed.
+
+Use `errors.As` with `*threadify.StepReportError` for reporting or validation
+errors. When work and reporting both fail, their errors are joined so callers can
+inspect both with `errors.Is` and `errors.As`. A panic is rethrown unchanged.
+An already cancelled context prevents work from starting. Cancellation during
+the callback still allows a bounded final reporting attempt. No retry,
+separate thread lookup, or fallback to an older Engine occurs. A rejected
+report does not imply that retrying the business operation is safe.
+
+## Run a step only when Threadify triggers it
+
+Register the callback once on the shared connection at startup. In a rulebook,
+call `ctx.triggerStep("send_receipt", { orderId })` to queue it. The SDK runs
+the callback on dispatch and checkpoints `send_receipt` when it succeeds.
+
+```go
+receipt := threadify.StepDefinition{
+    Name:        "send_receipt",
+    TriggerOnly: true,
+    Run: func(ctx *threadify.TriggeredStepContext) (any, error) {
+        orderID, _ := ctx.Input["orderId"].(string)
+        if orderID == "" {
+            ctx.Failed("Missing order ID")
+            return nil, nil
+        }
+        if err := emailReceipt(ctx.Context(), orderID, ctx.Run.ID); err != nil {
+            return nil, err
+        }
+        ctx.Success("Receipt sent")
+        return nil, nil
+    },
+}
+conn, err := threadify.Connect(ctx, engineURL, apiKey,
+    threadify.WithServiceName("orders"), threadify.WithSteps(receipt))
+if err != nil {
+    return err
+}
+defer conn.Close()
+// Keep the service running here.
+```
+
+An error allows a retry. Use `ctx.Failed` and return `nil, nil` for a permanent rejection. Use `ctx.Step` to save additional checkpoints. See the [matching rulebook](https://docs.threadify.dev/core-concepts/jobs/app-jobs#trigger-it-from-a-rule).
 
 ## Event Subscriptions
 
@@ -234,7 +307,10 @@ including any proxy prefix) and API key, then these options:
 -   `WithServiceName(string)`: Set the service name (default: "default").
 -   `WithDebug(bool)`: Enable debug logging.
 -   `WithConnectTimeout(time.Duration)`: Set the connection timeout.
--   `WithMaxInFlight(int)`: Set the maximum number of concurrent requests.
+-   `WithMaxInFlight(int)`: Set the maximum number of unacknowledged notifications in flight (1-100, default: 10).
+
+-   `WithSteps(...StepDefinition)` registers trigger-only callbacks.
+-   `WithStepConcurrency(int)` limits simultaneous runs per connection.
 
 ### Thread Options
 
@@ -263,7 +339,7 @@ This SDK follows [Semantic Versioning](https://semver.org/). Releases are publis
 Update the SDK version locally with:
 
 ```bash
-make bump-version VERSION=0.3.0
+make bump-version VERSION=0.7.0
 ```
 
 This updates the repo's `VERSION` file, which is the source for `threadify.Version`.
@@ -272,8 +348,8 @@ This updates the repo's `VERSION` file, which is the source for `threadify.Versi
 After updating `VERSION` and merging your changes:
 
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.7.0
+git push origin v0.7.0
 ```
 
 Pushing a `v*` tag triggers the release workflow, which:
@@ -306,7 +382,7 @@ go test -v ./...
 ```
 
 
-## Rulebook coordination (0.4)
+## Rulebook coordination
 
 ```go
 conn, err := threadify.Connect(ctx, "https://threadify.example.com", apiKey,
@@ -324,10 +400,14 @@ if err != nil { return err }
 grant, err := thread.Can(ctx, "charge", &threadify.CanOptions{
     Context: map[string]any{"amount": 42}, Timeout: 15 * time.Second})
 if err != nil { return err }
-// Execute the permitted business operation here, or grant.Cancel(ctx) to release it.
+// Use grant.Cancel(ctx) if you decide against running the operation.
 _ = grant
-result, err := thread.Step("charge").AddContext(map[string]any{"amount": 42}).Success(
-    ctx, "charged", threadify.ReportOptions{WaitFor: true, Timeout: 15 * time.Second})
+result, err := thread.Step("charge").WithOptions(threadify.ReportOptions{
+    WaitFor: true, Timeout: 15 * time.Second,
+}).RunWithResult(ctx, func(sc *threadify.StepContext) error {
+    sc.AddContext(map[string]any{"amount": 42})
+    return chargeOrder(sc, "ORD-1001")
+})
 if err != nil { return err }
 
 // Looking back: wait until a step has happened and been judged correct (it
@@ -356,6 +436,8 @@ validation before retrying. Writes are not automatically retried. Default wait
 time is 10 seconds, maximum 5 minutes, bounded by the caller's context. Ordinary
 requests continue to use `WithRequestTimeout`.
 
-`ThreadStep.RecordedTimes(start, end)` also supports delayed direct events.
+For delayed events, call `sc.RecordedTimes(start, end)` inside the callback.
+Use `sc.SubStep(name, data, status)` or `sc.SubStepAt(name, data, at)` to
+include previously completed details in the same report.
 
-CI runs race tests for the module. Release tags must match `VERSION` (e.g. `v0.4.0`).
+CI runs race tests for the module. Release tags must match `VERSION` (e.g. `v0.7.0`).

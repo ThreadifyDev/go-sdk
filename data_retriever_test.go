@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -490,7 +491,15 @@ func TestArchivedThread_GetCompleteData(t *testing.T) {
 }
 
 func TestArchivedStep_SubSteps(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Query string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		if !strings.Contains(req.Query, "$threadId: ID!") {
+			t.Error("substeps must query thread(id:) with a GraphQL ID")
+		}
 		response := map[string]any{
 			"data": map[string]any{
 				"thread": map[string]any{

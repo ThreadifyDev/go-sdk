@@ -139,16 +139,16 @@ const (
 // ConnectOptions holds connection settings. The Engine URL is not one of
 // them: it is a parameter of Connect.
 type ConnectOptions struct {
-	Debug          bool
-	Logger         Logger
-	MaxInFlight    int
-	ConnectTimeout time.Duration
-	RequestTimeout time.Duration
-	Dialer         Dialer
-	ServiceName    string
-	Transport      string // "websocket" (default) or "grpc"; never falls back automatically.
-	Jobs           []Job
-	JobConcurrency int
+	Debug           bool
+	Logger          Logger
+	MaxInFlight     int
+	ConnectTimeout  time.Duration
+	RequestTimeout  time.Duration
+	Dialer          Dialer
+	ServiceName     string
+	Transport       string // "websocket" (default) or "grpc"; never falls back automatically.
+	Steps           []StepDefinition
+	StepConcurrency int
 
 	// Derived from the Engine URL passed to Connect.
 	wsURL      string
@@ -161,8 +161,8 @@ func (o *ConnectOptions) withDefaults() ConnectOptions {
 	if out.MaxInFlight == 0 {
 		out.MaxInFlight = defaultMaxInFlight
 	}
-	if out.JobConcurrency == 0 {
-		out.JobConcurrency = defaultJobConcurrency
+	if out.StepConcurrency == 0 {
+		out.StepConcurrency = defaultStepConcurrency
 	}
 	if out.ConnectTimeout == 0 {
 		out.ConnectTimeout = defaultConnectTimeout
@@ -192,7 +192,7 @@ func (o *ConnectOptions) validate() error {
 	if o.MaxInFlight < minMaxInFlight || o.MaxInFlight > maxMaxInFlight {
 		return fmt.Errorf("maxInFlight must be between %d and %d", minMaxInFlight, maxMaxInFlight)
 	}
-	if err := validateAppJobOptions(o.Jobs, o.JobConcurrency); err != nil {
+	if err := validateAppJobOptions(o.Steps, o.StepConcurrency); err != nil {
 		return err
 	}
 	if o.ConnectTimeout <= 0 {

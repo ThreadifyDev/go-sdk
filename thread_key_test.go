@@ -198,7 +198,10 @@ func TestResumedThreadCancelClearsSharedGrant(t *testing.T) {
 		t.Fatal("cancelled grant retained by original handle")
 	}
 	before = len(mt.getSent())
-	go func() { _, err := resumed.Step("charge").Success(context.Background()); errs <- err }()
+	go func() {
+		_, err := resumed.Step("charge").RunWithResult(context.Background(), successfulWork)
+		errs <- err
+	}()
 	req = nextParityRequest(t, mt, "recordThreadEvent", before)
 	if req["invocationId"] != nil && req["invocationId"] != "" {
 		t.Fatalf("reused cancelled invocation: %v", req)

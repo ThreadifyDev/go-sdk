@@ -38,7 +38,8 @@ type Connection struct {
 	mu          sync.Mutex
 	isConnected bool
 
-	threads sync.Map
+	threads      sync.Map
+	threadsByKey sync.Map // Only keys resolved by this team, excluding cross-team joins.
 
 	notificationHandlers sync.Map
 

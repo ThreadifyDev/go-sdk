@@ -66,18 +66,18 @@ func WithTransport(name string) Option {
 // WithGRPC selects native gRPC for commands and notification delivery.
 func WithGRPC() Option { return WithTransport(transportGRPC) }
 
-// WithJobs registers one or more durable app jobs on the connection.
-func WithJobs(jobs ...Job) Option {
+// WithSteps registers trigger-only steps on the connection.
+func WithSteps(steps ...StepDefinition) Option {
 	return func(o *ConnectOptions) {
-		o.Jobs = append(o.Jobs, jobs...)
+		o.Steps = append(o.Steps, steps...)
 	}
 }
 
-// WithJobConcurrency sets the maximum number of app job runs executed
+// WithStepConcurrency sets the maximum number of triggered step runs executed
 // concurrently by this connection (1-100, default 10).
-func WithJobConcurrency(n int) Option {
+func WithStepConcurrency(n int) Option {
 	return func(o *ConnectOptions) {
-		o.JobConcurrency = n
+		o.StepConcurrency = n
 	}
 }
 
@@ -111,8 +111,8 @@ func Connect(ctx context.Context, engineURL, apiKey string, opts ...Option) (*Co
 	}
 
 	conn := newConnection(transport, apiKey, o.ServiceName, &o)
-	if len(o.Jobs) > 0 {
-		if _, regErr := conn.jobRunner.register(dialCtx, o.Jobs, o.JobConcurrency); regErr != nil {
+	if len(o.Steps) > 0 {
+		if _, regErr := conn.jobRunner.register(dialCtx, o.Steps, o.StepConcurrency); regErr != nil {
 			_ = conn.closeNow()
 			return nil, regErr
 		}
@@ -186,14 +186,14 @@ func Create(config *Config) *Factory {
 
 // Config holds static configuration for the Connection Factory.
 type Config struct {
-	EngineURL      string // required: your Engine's base URL, e.g. https://threadify.example.com
-	APIKey         string
-	ServiceName    string
-	Debug          bool
-	RequestTimeout time.Duration
-	Transport      string
-	Jobs           []Job
-	JobConcurrency int
+	EngineURL       string // required: your Engine's base URL, e.g. https://threadify.example.com
+	APIKey          string
+	ServiceName     string
+	Debug           bool
+	RequestTimeout  time.Duration
+	Transport       string
+	Steps           []StepDefinition
+	StepConcurrency int
 }
 
 // Factory creates connections based on a static configuration.
@@ -218,11 +218,11 @@ func (f *Factory) connectOptions() []Option {
 	if f.config.RequestTimeout != 0 {
 		opts = append(opts, WithRequestTimeout(f.config.RequestTimeout))
 	}
-	if len(f.config.Jobs) > 0 {
-		opts = append(opts, WithJobs(f.config.Jobs...))
+	if len(f.config.Steps) > 0 {
+		opts = append(opts, WithSteps(f.config.Steps...))
 	}
-	if f.config.JobConcurrency != 0 {
-		opts = append(opts, WithJobConcurrency(f.config.JobConcurrency))
+	if f.config.StepConcurrency != 0 {
+		opts = append(opts, WithStepConcurrency(f.config.StepConcurrency))
 	}
 	return opts
 }

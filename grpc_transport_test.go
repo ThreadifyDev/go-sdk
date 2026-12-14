@@ -245,7 +245,10 @@ func TestGRPCSDKTypedOperationsAndProxyPrefix(t *testing.T) {
 	if thread.ThreadID != "thread-123" || thread.Refs["customer"] != "42" {
 		t.Fatalf("unexpected thread: %#v", thread)
 	}
-	result, err := thread.Step("paid").AddContext(map[string]any{"amount": 42}).Success(context.Background())
+	result, err := thread.Step("paid").RunWithResult(context.Background(), func(sc *StepContext) error {
+		sc.AddContext(map[string]any{"amount": 42})
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

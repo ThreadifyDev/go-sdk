@@ -16,7 +16,7 @@ func TestThreadInstance_NilSafety(t *testing.T) {
 			t.Error("expected non-nil step wrapper even on nil thread")
 		}
 		// Try to use the step, should result in an error in terminal methods
-		_, err := step.Success(ctx)
+		_, err := step.RunWithResult(ctx, successfulWork)
 		if err == nil {
 			t.Error("expected error when calling Success on step from nil thread, got nil")
 		}

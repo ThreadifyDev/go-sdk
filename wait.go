@@ -43,9 +43,14 @@ type WaitResult struct {
 	Message      string           `json:"message,omitempty"`
 	Violations   []map[string]any `json:"violations,omitempty"`
 }
+
+// ReportOptions configures a scoped step's final report.
 type ReportOptions struct {
-	WaitFor bool
-	Timeout time.Duration
+	WaitFor     bool
+	Timeout     time.Duration
+	ServiceName string
+	// Thread supplies creation defaults only for a step addressed by key.
+	Thread *ThreadOptions
 }
 type PermissionGrant struct {
 	WaitResult

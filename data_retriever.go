@@ -674,7 +674,7 @@ func (as *ArchivedStep) History(ctx context.Context, opts *HistoryQueryOptions) 
 func (as *ArchivedStep) SubSteps(ctx context.Context) ([]map[string]any, error) {
 	query := fmt.Sprintf(`
 		query GetStepSubSteps(
-			$threadId: String!
+			$threadId: ID!
 			$stepName: String!
 			$idempotencyKey: String
 		) {

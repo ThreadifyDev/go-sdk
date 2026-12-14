@@ -50,13 +50,12 @@ func main() {
 		log.Fatalf("Failed to add thread refs: %v", err)
 	}
 
-	// 3. Record steps using the fluent API
-	_, err = thread.Step("order_received").
-		AddContext(map[string]any{
-			"orderId": orderID,
-			"amount":  99.99,
-		}).
-		Success(ctx, "Order recorded successfully")
+	// 3. Keep the outcome local until the callback returns.
+	err = thread.Step("order_received").Run(ctx, func(sc *threadify.StepContext) error {
+		sc.AddContext(map[string]any{"orderId": orderID, "amount": 99.99})
+		sc.Success("Order recorded successfully")
+		return nil
+	})
 
 	if err != nil {
 		log.Fatalf("Failed to record step: %v", err)

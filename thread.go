@@ -24,7 +24,6 @@ type ThreadInstance struct {
 	Refs            map[string]string
 	Tags            []string // Tags applied at thread creation (immutable)
 
-	steps            sync.Map
 	pendingWaits     sync.Map
 	invocationGrants sync.Map
 }
@@ -51,20 +50,6 @@ func newThreadInstance(conn *Connection, threadID, rulebookID, role, accessLevel
 		AccessLevel: accessLevel,
 		Refs:        refs,
 	}
-}
-
-func (t *ThreadInstance) Step(stepName string) *ThreadStep {
-	if t == nil {
-		return &ThreadStep{err: fmt.Errorf("ThreadInstance is nil")}
-	}
-
-	step := newThreadStep(stepName, t, firstNonEmpty(t.conn.serviceName))
-	if stepName == "" {
-		step.err = fmt.Errorf("stepName cannot be empty")
-	}
-
-	t.runtime().steps.Store(stepName, step)
-	return step
 }
 
 func (t *ThreadInstance) InviteParty(ctx context.Context, opts InviteOptions) (*InviteResponse, error) {
@@ -347,4 +332,7 @@ func (t *ThreadInstance) cleanup() {
 		return true
 	})
 	t.conn.threads.Delete(t.ThreadID)
+	if t.ThreadKey != "" {
+		t.conn.threadsByKey.CompareAndDelete(t.ThreadKey, t.runtime())
+	}
 }

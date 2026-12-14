@@ -1,26 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 ### Added
 
 * Opt-in native gRPC with `WithGRPC()`, `WithTransport("grpc")`, or `Config.Transport`. Commands use typed protobuf RPCs, notifications use a server stream, ACKs are unary, and caller cancellation reaches the server. Engine URL prefixes and GraphQL reads are preserved. Multi-instance ingress must preserve session affinity; no automatic downgrade or operation replay occurs.
-
-* `otel.Mark(span, stepName, ...MarkOptions) error` marks an OpenTelemetry span as a Threadify step (`threadify.step_name`, optional `threadify.thread_key` and `threadify.context.*`). Marked spans are captured without ticking them in Connectors -> OpenTelemetry. It returns an error and sets nothing when the step name is empty or the thread key is blank or over 1024 bytes.
+* `StepReportError` wraps step reporting failures separately from callback errors; `IsDuplicateError` detects duplicate step rejections.
 
 ### Changed (breaking)
 
-* "Contract" is now "rulebook" everywhere, with no aliases, and needs an Engine with the same rename: `ThreadOptions.Contract` and `RecordThreadOptions.Contract` are now `Rulebook`; `WithContract` is now `WithRulebook`; `ContractID`, `ContractName` and `ContractVersion` on `ThreadInstance`, `Notification`, `NotificationData` and archived threads are now `RulebookID`, `RulebookName` and `RulebookVersion`; the `FieldContractName` and `FieldContractID` constants are now `FieldRulebookName` and `FieldRulebookID`.
+* Register trigger-only steps with `StepDefinition{TriggerOnly: true}` and `WithSteps`. Queue a run from a rulebook with `ctx.triggerStep(name, input)`.
+
+* Steps now run inside callbacks. Use `thread.Step(name).Run(ctx, fn)`, `conn.Step(key, name).Run(ctx, fn)` or `conn.StepByID(id, name).Run(ctx, fn)`. The callback receives a `*StepContext` and sends one final report on exit. Use `RunWithResult` for acknowledgement and validation, or `RunStep` and `RunStepAs` for typed results.
+* Removed `Connection.Record`, `RecordOptions`, `RecordThreadOptions` and the manual `ThreadStep` builder. Supply creation defaults through `ReportOptions.Thread`. Keyed writes require Engine support and never retry as separate operations.
+
+* "Contract" is now "rulebook" everywhere, with no aliases, and needs an Engine with the same rename: `ThreadOptions.Contract` is now `Rulebook`; `WithContract` is now `WithRulebook`; `ContractID`, `ContractName` and `ContractVersion` on `ThreadInstance`, `Notification`, `NotificationData` and archived threads are now `RulebookID`, `RulebookName` and `RulebookVersion`; the `FieldContractName` and `FieldContractID` constants are now `FieldRulebookName` and `FieldRulebookID`.
 * `ThreadInstance.Can(ctx, stepName, *CanOptions)` now asks permission before a side effect and returns a `*PermissionGrant`. It runs the rulebook's `before` rules with `CanOptions.Context` and, when allowed, reserves the step for this invocation until it's reported or `grant.Cancel` is called. This is what `WaitFor` used to do. The old read-only `Can(ctx, DecisionCandidate)` is gone.
 * `ThreadInstance.WaitFor(ctx, stepName, *WaitForOptions)` now looks back: it returns once the latest report of the step (or the exact `WaitForOptions.StepID` event) succeeded and every rule on it passed, and returns `THREADIFY_VALIDATION_VIOLATED`, the new `THREADIFY_STEP_FAILED`, or `THREADIFY_VALIDATION_UNAVAILABLE` otherwise.
 * `WaitOptions.InvocationID` is removed; use `CanOptions.InvocationID`.
 
 ### Removed
 
+* The `otel` sub-module (`otel.SpanExporter` and `otel.Mark`; moved to standalone `threadify-otel`).
 * `Should`, `Next`, `WaitForValidation`, `DecisionCandidate`, `CanDecision`, `ShouldDecision`, `NextDecision` and `NextPath`. Use `WaitFor` with `WaitForOptions{StepID: ...}` in place of `WaitForValidation`.
 
 ### Fixed
 
+* `ArchivedStep.SubSteps` now passes `$threadId: ID!` to match the Engine GraphQL schema.
 * Step and rule notification subscriptions now send the Engine's `step.*` and `rule.*` event types. Translating these into source labels (`execution.*` and `validation.*`) prevented callbacks from receiving live events on either WebSocket or gRPC.
 
 Needs an Engine that supports the `can` action and looking-back `waitFor`.
