@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.8.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.7.0...v0.8.0) (2026-12-16)
+
+### Changed (breaking)
+
+* Removed the legacy WebSocket transport and `github.com/gorilla/websocket` dependency; native HTTP/2 gRPC (`/threadify.v1.ThreadifyService/*`) is now the sole SDK transport.
+
+### Fixed
+
+* Fixed transport, history retrieval, and wait edge cases surfaced while enforcing Go cyclomatic complexity checks across the SDK and examples.
+
 ## 0.7.0
 
 ### Added
