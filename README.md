@@ -50,7 +50,7 @@ verified TLS; an explicit `http://` URL uses cleartext HTTP/2. Connections open 
 server stream (`Watch`) for notifications and triggered steps, and send commands
 and acknowledgements using unary RPCs. Caller deadlines and cancellation apply to
 individual RPCs. Archived reads use GraphQL at `<engineURL>/graphql`. A failed
-gRPC connection never falls back or replays an operation automatically.
+gRPC connection never replays an operation automatically.
 
 Sessions belong to the Engine that accepted `Connect`. Use a URL pinned to one
 Engine instance, or ingress routing that preserves that session's mapping using
@@ -78,11 +78,11 @@ conn, err := threadify.Connect(ctx, "https://threadify.example.com", "your-api-k
 
 `Thread(ctx, threadKey, options...)` atomically creates or resumes a thread within
 the authenticated company and caller's team. Keys are scoped **per team** (the
-`Default` team keeps the legacy unscoped derivation; non-default teams derive
-isolated IDs per team, so two different teams using the same key get separate
-threads). Choose a stable application identifier for the session, order, or
-process. The Engine owns the generated `ThreadID` and key mapping, so callers do
-not need to persist the ID or retain a handle across requests.
+`Default` team uses unscoped ID derivation; non-default teams derive isolated
+IDs per team, so two different teams using the same key get separate threads).
+Choose a stable application identifier for the session, order, or process. The
+Engine owns the generated `ThreadID` and key mapping, so callers do not need to
+persist the ID or retain a handle across requests.
 
 ```go
 // Initialization: options supply creation defaults.
@@ -116,7 +116,7 @@ reject resolution and writes; keys stay bound to the original thread. A new
 process needs a new key. Keys are trimmed, non-empty UTF-8 strings limited to
 1024 bytes. Concurrent resolutions of the same key return the same Engine thread.
 
-`Start` remains deprecated for compatibility. New integrations should use `Thread`.
+`Start` creates an unkeyed thread; prefer `Thread` for keyed threads.
 
 ### 3. Join an Existing Thread
 
@@ -218,9 +218,9 @@ Use `errors.As` with `*threadify.StepReportError` for reporting or validation
 errors. When work and reporting both fail, their errors are joined so callers can
 inspect both with `errors.Is` and `errors.As`. A panic is rethrown unchanged.
 An already cancelled context prevents work from starting. Cancellation during
-the callback still allows a bounded final reporting attempt. No retry,
-separate thread lookup, or fallback to an older Engine occurs. A rejected
-report does not imply that retrying the business operation is safe.
+the callback still allows a bounded final reporting attempt. The SDK performs no
+automatic retry or separate thread lookup. A rejected report does not imply that
+retrying the business operation is safe.
 
 ## Run a step only when Threadify triggers it
 
