@@ -544,3 +544,36 @@ func TestArchivedStep_SubSteps(t *testing.T) {
 		t.Errorf("expected sub-step name 'inner-1', got %q", asString(subSteps[0]["name"]))
 	}
 }
+
+func TestArchivedStep_HistoryVariablesDoesNotMutateOptions(t *testing.T) {
+	step := &ArchivedStep{
+		ThreadID:       "thread-hist-opts",
+		StepName:       "payment_processed",
+		IdempotencyKey: "idem-opts",
+	}
+
+	opts := &HistoryQueryOptions{
+		Limit:  0,
+		Offset: 5,
+		Actor:  "billing-service",
+	}
+	vars := step.historyVariables(opts)
+	if vars["limit"] != 100 {
+		t.Fatalf("variables[limit] = %v, want 100", vars["limit"])
+	}
+	if opts.Limit != 0 {
+		t.Fatalf("opts.Limit was mutated to %d, want 0", opts.Limit)
+	}
+	if vars["offset"] != 5 || vars["actor"] != "billing-service" {
+		t.Fatalf("unexpected variables: %#v", vars)
+	}
+
+	negOpts := &HistoryQueryOptions{Limit: -10}
+	negVars := step.historyVariables(negOpts)
+	if negVars["limit"] != 100 {
+		t.Fatalf("negative limit variables[limit] = %v, want 100", negVars["limit"])
+	}
+	if negOpts.Limit != -10 {
+		t.Fatalf("negOpts.Limit was mutated to %d, want -10", negOpts.Limit)
+	}
+}

@@ -41,25 +41,33 @@ func engineEndpoints(base string) (graphqlURL string, err error) {
 	return u.String(), nil
 }
 
-func referenceQuery(refs any, filters ...RefQuery) (*RefQuery, error) {
+func parseRefQueryInput(refs any) (RefQuery, error) {
 	var q RefQuery
 	switch value := refs.(type) {
 	case *RefQuery:
 		if value == nil {
-			return nil, fmt.Errorf("reference query is required")
+			return q, fmt.Errorf("reference query is required")
 		}
-		q = *value
+		return *value, nil
 	case RefQuery:
-		q = value
+		return value, nil
 	case map[string]string:
 		if len(value) != 1 {
-			return nil, fmt.Errorf("refs must contain exactly one reference pair")
+			return q, fmt.Errorf("refs must contain exactly one reference pair")
 		}
 		for k, v := range value {
 			q.RefKey, q.RefValue = k, v
 		}
+		return q, nil
 	default:
-		return nil, fmt.Errorf("use a reference map or RefQuery")
+		return q, fmt.Errorf("use a reference map or RefQuery")
+	}
+}
+
+func referenceQuery(refs any, filters ...RefQuery) (*RefQuery, error) {
+	q, err := parseRefQueryInput(refs)
+	if err != nil {
+		return nil, err
 	}
 	if len(filters) > 1 {
 		return nil, fmt.Errorf("at most one filter object is allowed")

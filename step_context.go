@@ -170,23 +170,27 @@ func (s *StepContext) Step(name string, fn func(*StepContext) error) (err error)
 		if err == nil {
 			err = child.err
 		}
-		payload := map[string]any{"duration": child.finished.Sub(child.started).Milliseconds()}
-		if len(child.context) > 0 {
-			payload[FieldContext] = child.context
-		}
-		if text := asString(child.metadata[FieldMessage]); text != "" {
-			payload[FieldMessage] = text
-		}
-		status := child.status
-		if status == StatusError || child.err != nil {
-			status = StatusFailed
-		}
-		s.appendChild(strings.TrimSpace(name), payload, status, child.finished)
+		s.recordChild(name, child)
 		if p != nil {
 			panic(p)
 		}
 	}()
 	return fn(child)
+}
+
+func (s *StepContext) recordChild(name string, child *StepContext) {
+	payload := map[string]any{"duration": child.finished.Sub(child.started).Milliseconds()}
+	if len(child.context) > 0 {
+		payload[FieldContext] = child.context
+	}
+	if text := asString(child.metadata[FieldMessage]); text != "" {
+		payload[FieldMessage] = text
+	}
+	status := child.status
+	if status == StatusError || child.err != nil {
+		status = StatusFailed
+	}
+	s.appendChild(strings.TrimSpace(name), payload, status, child.finished)
 }
 
 func (s *StepContext) finish(errored bool) {

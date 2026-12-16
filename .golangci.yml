@@ -21,7 +21,7 @@ linters:
     - gocyclo
   settings:
     gocyclo:
-      min-complexity: 15
+      min-complexity: 10
     revive:
       rules:
         - name: exported
@@ -40,6 +40,9 @@ linters:
       disabled-checks:
         - wrapperFunc
   exclusions:
+    generated: lax
+    paths:
+      - '\.pb\.go$'
     rules:
       - path: _test\.go
         linters:
@@ -53,3 +56,7 @@ linters:
       - linters:
           - revive
         text: "should have a package comment"
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

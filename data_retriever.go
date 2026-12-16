@@ -254,29 +254,7 @@ func (d *DataRetriever) GetThreadsByRef(ctx context.Context, refs any, filters .
 		}
 	`, threadFields)
 
-	variables := map[string]any{
-		refkey:   q.RefKey,
-		refValue: q.RefValue,
-	}
-	if q.Status != "" {
-		variables[statusKey] = q.Status
-	}
-	if q.StartedAfter != "" {
-		variables[startedAfter] = q.StartedAfter
-	}
-	if q.StartedBefore != "" {
-		variables[startedBefore] = q.StartedBefore
-	}
-	if q.Limit > 0 {
-		variables[limit] = q.Limit
-	} else {
-		variables[limit] = 50
-	}
-	if q.Offset > 0 {
-		variables[offset] = q.Offset
-	} else {
-		variables[offset] = 0
-	}
+	variables := threadsByRefVariables(q)
 
 	data, err := d.client.query(ctx, query, variables)
 	if err != nil {
@@ -301,6 +279,31 @@ func (d *DataRetriever) GetThreadsByRef(ctx context.Context, refs any, filters .
 	}
 
 	return result, nil
+}
+
+func setIfNonEmpty(dst map[string]any, key, value string) {
+	if value != "" {
+		dst[key] = value
+	}
+}
+
+func threadsByRefVariables(q *RefQuery) map[string]any {
+	variables := map[string]any{
+		refkey:   q.RefKey,
+		refValue: q.RefValue,
+		limit:    50,
+		offset:   0,
+	}
+	setIfNonEmpty(variables, statusKey, q.Status)
+	setIfNonEmpty(variables, startedAfter, q.StartedAfter)
+	setIfNonEmpty(variables, startedBefore, q.StartedBefore)
+	if q.Limit > 0 {
+		variables[limit] = q.Limit
+	}
+	if q.Offset > 0 {
+		variables[offset] = q.Offset
+	}
+	return variables
 }
 
 func (d *DataRetriever) GetThreadChain(ctx context.Context, rootID string, maxDepth int) ([]*ArchivedThread, error) {
@@ -589,12 +592,7 @@ func newArchivedStep(data map[string]any, client *GraphQLClient) *ArchivedStep {
 }
 
 func (as *ArchivedStep) History(ctx context.Context, opts *HistoryQueryOptions) ([]map[string]any, error) {
-	if opts == nil {
-		opts = &HistoryQueryOptions{}
-	}
-	if opts.Limit <= 0 {
-		opts.Limit = 100
-	}
+	variables := as.historyVariables(opts)
 
 	query := fmt.Sprintf(`
 		query GetStepHistory(
@@ -624,32 +622,6 @@ func (as *ArchivedStep) History(ctx context.Context, opts *HistoryQueryOptions) 
 		}
 	`, stepHistoryFields)
 
-	variables := map[string]any{
-		threadID: as.ThreadID,
-		stepName: as.StepName,
-		limit:    opts.Limit,
-	}
-
-	idempotencyKey := "idempotencyKey"
-	if as.IdempotencyKey != "" {
-		variables[idempotencyKey] = as.IdempotencyKey
-	}
-	if opts.Offset > 0 {
-		variables[offset] = opts.Offset
-	}
-	if opts.StartAt != "" {
-		variables[startAt] = opts.StartAt
-	}
-	if opts.EndAt != "" {
-		variables[endAt] = opts.EndAt
-	}
-	if opts.ActivityType != "" {
-		variables[activityType] = opts.ActivityType
-	}
-	if opts.Actor != "" {
-		variables[actor] = opts.Actor
-	}
-
 	data, err := as.client.query(ctx, query, variables)
 	if err != nil {
 		return nil, err
@@ -668,6 +640,31 @@ func (as *ArchivedStep) History(ctx context.Context, opts *HistoryQueryOptions) 
 	}
 
 	return result, nil
+}
+
+func (as *ArchivedStep) historyVariables(opts *HistoryQueryOptions) map[string]any {
+	if opts == nil {
+		opts = &HistoryQueryOptions{}
+	}
+	queryLimit := opts.Limit
+	if queryLimit <= 0 {
+		queryLimit = 100
+	}
+
+	variables := map[string]any{
+		threadID: as.ThreadID,
+		stepName: as.StepName,
+		limit:    queryLimit,
+	}
+	setIfNonEmpty(variables, idempotency, as.IdempotencyKey)
+	if opts.Offset > 0 {
+		variables[offset] = opts.Offset
+	}
+	setIfNonEmpty(variables, startAt, opts.StartAt)
+	setIfNonEmpty(variables, endAt, opts.EndAt)
+	setIfNonEmpty(variables, activityType, opts.ActivityType)
+	setIfNonEmpty(variables, actor, opts.Actor)
+	return variables
 }
 
 // SubSteps retrieves sub-steps for this step.

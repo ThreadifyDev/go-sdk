@@ -462,3 +462,147 @@ func TestGRPCWatchFailureClosesChannelWithoutReconnect(t *testing.T) {
 		t.Fatalf("session was replayed %d times", connects)
 	}
 }
+
+func waitPendingCleared(t *testing.T, transport *grpcTransport, id string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		transport.mu.Lock()
+		_, exists := transport.pending[id]
+		transport.mu.Unlock()
+		if !exists {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("pending request %q was not cleaned up", id)
+}
+
+func TestGRPCSendContextEnqueuesAsyncUnaryErrorWithUnboundedContext(t *testing.T) {
+	t.Run("enqueues non-timeout gRPC error on unbounded context", func(t *testing.T) {
+		url, engine := newGRPCTestEngine(t, "")
+		engine.setResponder(func(_ context.Context, method string, _ map[string]any) (*sdkpb.OperationResponse, error) {
+			if method == "StartThread" {
+				return nil, status.Error(codes.ResourceExhausted, "quota exceeded")
+			}
+			return nil, nil
+		})
+		transport, err := newGRPCTransport(url, time.Second, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer transport.Close()
+		if err := transport.Send(map[string]any{"action": "connect", "apiKey": "test-api-key"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := transport.Recv(); err != nil {
+			t.Fatal(err)
+		}
+		if err := transport.SendContext(context.Background(), map[string]any{"action": "thread", "threadKey": "order:123", "requestId": "req-err-1"}); err != nil {
+			t.Fatal(err)
+		}
+		reply := make(chan map[string]any, 1)
+		go func() {
+			msg, recvErr := transport.Recv()
+			if recvErr == nil {
+				reply <- msg
+			}
+		}()
+		select {
+		case msg := <-reply:
+			if msg[FieldAction] != "thread" || msg[FieldStatus] != StatusError || msg[FieldCode] != "grpc_resourceexhausted" || msg[FieldMessage] != "quota exceeded" || msg["requestId"] != "req-err-1" {
+				t.Fatalf("unexpected error reply: %#v", msg)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("async unary gRPC error was suppressed on unbounded context")
+		}
+		waitPendingCleared(t, transport, "req-err-1")
+	})
+
+	t.Run("suppresses error on timeout and cleans up pending", func(t *testing.T) {
+		url, engine := newGRPCTestEngine(t, "")
+		done := make(chan struct{})
+		engine.setResponder(func(ctx context.Context, method string, _ map[string]any) (*sdkpb.OperationResponse, error) {
+			if method == "StartThread" {
+				<-ctx.Done()
+				close(done)
+				return nil, status.FromContextError(ctx.Err()).Err()
+			}
+			return nil, nil
+		})
+		transport, err := newGRPCTransport(url, time.Second, 50*time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer transport.Close()
+		if err := transport.Send(map[string]any{"action": "connect", "apiKey": "test-api-key"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := transport.Recv(); err != nil {
+			t.Fatal(err)
+		}
+		if err := transport.SendContext(context.Background(), map[string]any{"action": "thread", "threadKey": "order:timeout", "requestId": "req-timeout-1"}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("timed-out unary call did not expire")
+		}
+		waitPendingCleared(t, transport, "req-timeout-1")
+		select {
+		case msg := <-transport.messages:
+			t.Fatalf("unexpected enqueued message after timeout: %#v", msg)
+		default:
+		}
+	})
+
+	t.Run("suppresses error on caller cancellation and cleans up pending", func(t *testing.T) {
+		url, engine := newGRPCTestEngine(t, "")
+		started := make(chan struct{})
+		done := make(chan struct{})
+		engine.setResponder(func(ctx context.Context, method string, _ map[string]any) (*sdkpb.OperationResponse, error) {
+			if method == "StartThread" {
+				close(started)
+				<-ctx.Done()
+				close(done)
+				return nil, status.FromContextError(ctx.Err()).Err()
+			}
+			return nil, nil
+		})
+		transport, err := newGRPCTransport(url, time.Second, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer transport.Close()
+		if err := transport.Send(map[string]any{"action": "connect", "apiKey": "test-api-key"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := transport.Recv(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		if err := transport.SendContext(ctx, map[string]any{"action": "thread", "threadKey": "order:cancel", "requestId": "req-cancel-1"}); err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			cancel()
+			t.Fatal("unary call did not start")
+		}
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("cancelled unary call did not finish")
+		}
+		waitPendingCleared(t, transport, "req-cancel-1")
+		select {
+		case msg := <-transport.messages:
+			t.Fatalf("unexpected enqueued message after cancellation: %#v", msg)
+		default:
+		}
+	})
+}

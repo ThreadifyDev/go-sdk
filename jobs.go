@@ -321,50 +321,65 @@ func (jc *TriggeredStepContext) Context() context.Context {
 // was already saved by a previous attempt, fn is skipped and the checkpointed
 // result is returned.
 func (jc *TriggeredStepContext) Step(name string, fn func(context.Context) (any, error), opts ...CheckpointOptions) (any, error) {
-	trimmedName := strings.TrimSpace(name)
+	trimmedName, seq, err := jc.nextStepSeq(name, fn)
+	if err != nil {
+		return nil, err
+	}
+	cached, hit, err := jc.loadStep(seq, trimmedName)
+	if err != nil {
+		return nil, err
+	}
+	if hit {
+		return cached, nil
+	}
+	rawResult, err := fn(jc.Context())
+	if err != nil {
+		return nil, err
+	}
+	return jc.checkpointStep(seq, trimmedName, rawResult, opts)
+}
+
+func (jc *TriggeredStepContext) nextStepSeq(name string, fn func(context.Context) (any, error)) (trimmedName string, seq int, err error) {
+	trimmedName = strings.TrimSpace(name)
 	if trimmedName == "" {
-		return nil, fmt.Errorf("ctx.Step requires a non-empty step name")
+		return "", 0, fmt.Errorf("ctx.Step requires a non-empty step name")
 	}
 	if fn == nil {
-		return nil, fmt.Errorf("ctx.Step(%q) requires a non-nil callback", trimmedName)
+		return "", 0, fmt.Errorf("ctx.Step(%q) requires a non-nil callback", trimmedName)
 	}
 	if jc.entry.isLeaseLost() {
-		return nil, ErrJobLeaseLost
+		return "", 0, ErrJobLeaseLost
 	}
 
 	jc.stepMu.Lock()
+	defer jc.stepMu.Unlock()
 	if jc.stepSeq >= 0 && trimmedName == jc.entry.jobName {
-		jc.stepMu.Unlock()
-		return nil, NewNonRetryableError("a checkpoint cannot repeat its parent step name")
+		return "", 0, NewNonRetryableError("a checkpoint cannot repeat its parent step name")
 	}
 	jc.stepSeq++
-	seq := jc.stepSeq
-	jc.stepMu.Unlock()
+	return trimmedName, jc.stepSeq, nil
+}
 
+func (jc *TriggeredStepContext) loadStep(seq int, stepName string) (result any, hit bool, err error) {
 	loaded, err := jc.conn.correlatedRequest(jc.Context(), map[string]any{
 		FieldAction:     ActionJobStepLoad,
 		fieldRunID:      jc.RunID,
 		fieldLeaseToken: jc.leaseToken,
 		"seq":           seq,
-		FieldStepName:   trimmedName,
+		FieldStepName:   stepName,
 	}, jobStepRPCTimeout)
 	if err != nil {
 		if isLeaseLostErr(err) {
 			jc.entry.markLeaseLost()
-			return nil, ErrJobLeaseLost
+			return nil, false, ErrJobLeaseLost
 		}
-		return nil, err
+		return nil, false, err
 	}
-	if asBool(loaded["hit"]) {
-		return loaded["result"], nil
-	}
+	return loaded["result"], asBool(loaded["hit"]), nil
+}
 
-	rawResult, err := fn(jc.Context())
-	if err != nil {
-		return nil, err
-	}
-
-	normalizedRes, hasVal, err := normalizeJobJSON(rawResult, fmt.Sprintf("step %q result", trimmedName))
+func (jc *TriggeredStepContext) checkpointStep(seq int, stepName string, rawResult any, opts []CheckpointOptions) (any, error) {
+	normalizedRes, hasVal, err := normalizeJobJSON(rawResult, fmt.Sprintf("step %q result", stepName))
 	if err != nil {
 		return nil, err
 	}
@@ -374,16 +389,16 @@ func (jc *TriggeredStepContext) Step(name string, fn func(context.Context) (any,
 		opt = opts[0]
 	}
 
-	contextVal, wrappedResult, hasCustomContext, err := buildJobStepContext(trimmedName, normalizedRes, hasVal, opt.Context)
+	contextVal, wrappedResult, hasCustomContext, err := buildJobStepContext(stepName, normalizedRes, hasVal, opt.Context)
 	if err != nil {
 		return nil, err
 	}
-	refsVal, err := buildJobStepRefs(trimmedName, normalizedRes, opt.Refs)
+	refsVal, err := buildJobStepRefs(stepName, normalizedRes, opt.Refs)
 	if err != nil {
 		return nil, err
 	}
 
-	if _, err := jc.saveStep(seq, trimmedName, normalizedRes, contextVal, refsVal, opt.PrivateKeys, wrappedResult, hasCustomContext); err != nil {
+	if _, err := jc.saveStep(seq, stepName, normalizedRes, contextVal, refsVal, opt.PrivateKeys, wrappedResult, hasCustomContext); err != nil {
 		return nil, err
 	}
 
@@ -566,11 +581,9 @@ func (r *appJobRunner) hasJobs() bool {
 }
 
 func (r *appJobRunner) register(ctx context.Context, jobs []StepDefinition, concurrency int) ([]string, error) {
-	if concurrency == 0 {
-		concurrency = defaultStepConcurrency
-	}
-	if concurrency < minStepConcurrency || concurrency > maxStepConcurrency {
-		return nil, fmt.Errorf("stepConcurrency must be between %d and %d", minStepConcurrency, maxStepConcurrency)
+	concurrency, err := normalizeStepConcurrency(concurrency)
+	if err != nil {
+		return nil, err
 	}
 
 	localMap, specs, err := buildAppJobSpecs(jobs)
@@ -587,6 +600,28 @@ func (r *appJobRunner) register(ctx context.Context, jobs []StepDefinition, conc
 		return nil, nil
 	}
 
+	resp, err := r.sendRegisterJobs(ctx, specs, concurrency)
+	if err != nil {
+		r.mu.Lock()
+		r.jobs = make(map[string]*compiledJob)
+		r.mu.Unlock()
+		return nil, err
+	}
+
+	return extractRegisteredJobNames(resp), nil
+}
+
+func normalizeStepConcurrency(concurrency int) (int, error) {
+	if concurrency == 0 {
+		concurrency = defaultStepConcurrency
+	}
+	if concurrency < minStepConcurrency || concurrency > maxStepConcurrency {
+		return 0, fmt.Errorf("stepConcurrency must be between %d and %d", minStepConcurrency, maxStepConcurrency)
+	}
+	return concurrency, nil
+}
+
+func (r *appJobRunner) sendRegisterJobs(ctx context.Context, specs []map[string]any, concurrency int) (map[string]any, error) {
 	reqMsg := map[string]any{
 		FieldAction:   ActionRegisterJobs,
 		"concurrency": concurrency,
@@ -596,18 +631,11 @@ func (r *appJobRunner) register(ctx context.Context, jobs []StepDefinition, conc
 		reqMsg[FieldService] = r.conn.serviceName
 	}
 
-	timeout := r.conn.requestTimeout
-	if timeout < 10*time.Second {
-		timeout = 10 * time.Second
-	}
-	resp, err := r.conn.correlatedRequest(ctx, reqMsg, timeout)
-	if err != nil {
-		r.mu.Lock()
-		r.jobs = make(map[string]*compiledJob)
-		r.mu.Unlock()
-		return nil, err
-	}
+	timeout := max(r.conn.requestTimeout, 10*time.Second)
+	return r.conn.correlatedRequest(ctx, reqMsg, timeout)
+}
 
+func extractRegisteredJobNames(resp map[string]any) []string {
 	rawNames := asSlice(resp["jobs"])
 	names := make([]string, 0, len(rawNames))
 	for _, n := range rawNames {
@@ -615,7 +643,7 @@ func (r *appJobRunner) register(ctx context.Context, jobs []StepDefinition, conc
 			names = append(names, s)
 		}
 	}
-	return names, nil
+	return names
 }
 
 func validateAppJobOptions(jobs []StepDefinition, concurrency int) error {

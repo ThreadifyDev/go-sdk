@@ -241,39 +241,7 @@ func (c *Connection) Start(ctx context.Context, label string, args ...StartOptio
 		opt(&cfg)
 	}
 
-	refs := make(map[string]any)
-	if cfg.refs != nil {
-		for k, v := range cfg.refs {
-			refs[k] = v
-		}
-	}
-
-	refs[FieldService] = firstNonEmpty(cfg.serviceName, c.serviceName)
-	if label != "" {
-		refs["label"] = label
-	}
-
-	msg := map[string]any{
-		FieldAction: ActionStartThread,
-		FieldRefs:   refs,
-	}
-
-	if cfg.rulebookName != "" {
-		msg[FieldRulebookName] = cfg.rulebookName
-		effectiveService := firstNonEmpty(cfg.serviceName, c.serviceName)
-		switch {
-		case cfg.role != "":
-			msg[FieldRole] = cfg.role
-		case effectiveService != "":
-			msg[FieldRole] = strings.TrimSuffix(effectiveService, "-service")
-		default:
-			msg[FieldRole] = FieldRoleParticipant
-		}
-	}
-
-	if len(cfg.tags) > 0 {
-		msg[FieldTags] = cfg.tags
-	}
+	msg := c.buildStartMessage(label, &cfg)
 
 	resp, err := c.request(ctx, msg, func(m map[string]any) bool {
 		return asString(m[FieldAction]) == ActionStartThread
@@ -296,6 +264,42 @@ func (c *Connection) Start(ctx context.Context, label string, args ...StartOptio
 	c.threads.Store(threadID, thread)
 	c.logger.Debug("Thread started", "threadID", threadID)
 	return thread, nil
+}
+
+func (c *Connection) buildStartMessage(label string, cfg *startConfig) map[string]any {
+	refs := make(map[string]any, len(cfg.refs)+2)
+	for k, v := range cfg.refs {
+		refs[k] = v
+	}
+
+	effectiveService := firstNonEmpty(cfg.serviceName, c.serviceName)
+	refs[FieldService] = effectiveService
+	if label != "" {
+		refs["label"] = label
+	}
+
+	msg := map[string]any{
+		FieldAction: ActionStartThread,
+		FieldRefs:   refs,
+	}
+
+	if cfg.rulebookName != "" {
+		msg[FieldRulebookName] = cfg.rulebookName
+		switch {
+		case cfg.role != "":
+			msg[FieldRole] = cfg.role
+		case effectiveService != "":
+			msg[FieldRole] = strings.TrimSuffix(effectiveService, "-service")
+		default:
+			msg[FieldRole] = FieldRoleParticipant
+		}
+	}
+
+	if len(cfg.tags) > 0 {
+		msg[FieldTags] = cfg.tags
+	}
+
+	return msg
 }
 
 type startConfig struct {

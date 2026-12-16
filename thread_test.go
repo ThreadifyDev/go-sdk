@@ -187,3 +187,73 @@ func TestThreadInstance_InviteParty_ExpiresAtFormats(t *testing.T) {
 		}
 	})
 }
+
+func TestThreadInstance_WaitForNotification_CompareAndDeletePreservesReplacement(t *testing.T) {
+	conn, _ := newTestConnection(t)
+	defer func() { _ = conn.Close() }()
+
+	thread := &ThreadInstance{
+		ThreadID: "thread-wait-cad",
+		conn:     conn,
+	}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := thread.WaitForNotification(ctx1, "order_placed", &WaitOptions{Timeout: time.Second})
+		errCh <- err
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	var firstWait any
+	for time.Now().Before(deadline) {
+		if v, ok := thread.pendingWaits.Load("order_placed"); ok {
+			firstWait = v
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if firstWait == nil {
+		t.Fatal("first waiter did not register pendingWait")
+	}
+
+	replacement := &pendingWait{
+		ch:     make(chan *Notification, 1),
+		cancel: func() {},
+	}
+	thread.pendingWaits.Store("order_placed", replacement)
+
+	cancel1()
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("expected cancelled first waiter to return error")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("first waiter did not exit after cancellation")
+	}
+
+	stored, ok := thread.pendingWaits.Load("order_placed")
+	if !ok {
+		t.Fatal("exiting first waiter deleted replacement pendingWait")
+	}
+	if stored != replacement {
+		t.Fatalf("stored pendingWait = %p, want replacement %p", stored, replacement)
+	}
+
+	thread.handleNotification(&Notification{
+		ThreadID:   thread.ThreadID,
+		StepName:   "order_placed",
+		StepStatus: StatusSuccess,
+	})
+	select {
+	case notif := <-replacement.ch:
+		if notif.StepName != "order_placed" {
+			t.Fatalf("replacement received unexpected step %q", notif.StepName)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("replacement waiter did not receive notification")
+	}
+}

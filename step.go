@@ -79,28 +79,39 @@ func (s *Step) validate(parent context.Context, fn func(*StepContext) error) (ti
 	if err := validateCallback(parent, s.name, fn); err != nil {
 		return 0, err
 	}
-	if s.err != nil {
-		return 0, s.err
-	}
-	if s.conn == nil || !s.conn.IsConnected() {
-		return 0, fmt.Errorf("not connected. Call Connect() first")
-	}
-	if s.threadKey == "" {
-		if err := requireNonEmpty(FieldThreadID, s.threadID); err != nil {
-			return 0, err
-		}
-		if s.opts.Thread != nil {
-			return 0, fmt.Errorf("thread options require threadKey")
-		}
+	if err := s.validateTarget(); err != nil {
+		return 0, err
 	}
 	if err := validateReportOptions(s.opts); err != nil {
 		return 0, err
 	}
-	timeout := s.opts.Timeout
-	if timeout == 0 && !s.opts.WaitFor && s.threadKey == "" {
-		timeout = s.conn.requestTimeout
+	return waitTimeout(s.reportTimeout())
+}
+
+func (s *Step) validateTarget() error {
+	if s.err != nil {
+		return s.err
 	}
-	return waitTimeout(timeout)
+	if s.conn == nil || !s.conn.IsConnected() {
+		return fmt.Errorf("not connected. Call Connect() first")
+	}
+	if s.threadKey != "" {
+		return nil
+	}
+	if err := requireNonEmpty(FieldThreadID, s.threadID); err != nil {
+		return err
+	}
+	if s.opts.Thread != nil {
+		return fmt.Errorf("thread options require threadKey")
+	}
+	return nil
+}
+
+func (s *Step) reportTimeout() time.Duration {
+	if s.opts.Timeout == 0 && !s.opts.WaitFor && s.threadKey == "" {
+		return s.conn.requestTimeout
+	}
+	return s.opts.Timeout
 }
 
 func validateReportOptions(opts ReportOptions) error {

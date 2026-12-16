@@ -98,52 +98,37 @@ func (t *ThreadInstance) InviteParty(ctx context.Context, opts InviteOptions) (*
 }
 
 func formatExpiresAt(v any) string {
-	switch val := v.(type) {
-	case string:
-		return val
-	case float64:
-		if val > 0 {
-			return time.Unix(int64(val), 0).UTC().Format(time.RFC3339)
-		}
-	case int64:
-		if val > 0 {
-			return time.Unix(val, 0).UTC().Format(time.RFC3339)
-		}
-	case int:
-		if val > 0 {
-			return time.Unix(int64(val), 0).UTC().Format(time.RFC3339)
-		}
-	case json.Number:
-		if secs, err := val.Int64(); err == nil && secs > 0 {
-			return time.Unix(secs, 0).UTC().Format(time.RFC3339)
-		}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	if secs, ok := expiresAtUnixSeconds(v); ok {
+		return time.Unix(secs, 0).UTC().Format(time.RFC3339)
 	}
 	return ""
 }
 
+func expiresAtUnixSeconds(v any) (int64, bool) {
+	switch val := v.(type) {
+	case float64:
+		return int64(val), val > 0
+	case int64:
+		return val, val > 0
+	case int:
+		return int64(val), val > 0
+	case json.Number:
+		secs, err := val.Int64()
+		return secs, err == nil && secs > 0
+	default:
+		return 0, false
+	}
+}
+
 func (t *ThreadInstance) WaitForNotification(ctx context.Context, stepName string, opts *WaitOptions) (*Notification, error) {
-	if t == nil {
-		return nil, fmt.Errorf("ThreadInstance is nil")
-	}
-	if err := validateContext(ctx); err != nil {
-		return nil, fmt.Errorf("wait for step: %w", err)
-	}
-	if err := requireNonEmpty("stepName", stepName); err != nil {
+	if err := t.validateNotificationWait(ctx, stepName); err != nil {
 		return nil, err
 	}
-	if t.conn == nil || !t.conn.IsConnected() {
-		return nil, fmt.Errorf("threadify connection closed while waiting for notification")
-	}
 
-	timeout := defaultWaitTimeout
-	var statuses []string
-	if opts != nil {
-		if opts.Timeout > 0 {
-			timeout = opts.Timeout
-		}
-		statuses = opts.Statuses
-	}
-
+	timeout, statuses := resolveWaitOptions(opts)
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	ch := make(chan *Notification, 1)
 
@@ -153,21 +138,46 @@ func (t *ThreadInstance) WaitForNotification(ctx context.Context, stepName strin
 		statuses: statuses,
 	}
 	t.runtime().pendingWaits.Store(stepName, pw)
+	defer func() {
+		cancel()
+		t.runtime().pendingWaits.CompareAndDelete(stepName, pw)
+	}()
 
 	select {
 	case <-t.conn.stopCh:
-		cancel()
-		t.runtime().pendingWaits.Delete(stepName)
 		return nil, fmt.Errorf("threadify connection closed while waiting for notification")
 	case <-waitCtx.Done():
-		cancel()
-		t.runtime().pendingWaits.Delete(stepName)
 		return nil, fmt.Errorf("timeout waiting for step: %s (%v)", stepName, timeout)
 	case notif := <-ch:
-		cancel()
-		t.runtime().pendingWaits.Delete(stepName)
 		return notif, nil
 	}
+}
+
+func (t *ThreadInstance) validateNotificationWait(ctx context.Context, stepName string) error {
+	if t == nil {
+		return fmt.Errorf("ThreadInstance is nil")
+	}
+	if err := validateContext(ctx); err != nil {
+		return fmt.Errorf("wait for step: %w", err)
+	}
+	if err := requireNonEmpty("stepName", stepName); err != nil {
+		return err
+	}
+	if t.conn == nil || !t.conn.IsConnected() {
+		return fmt.Errorf("threadify connection closed while waiting for notification")
+	}
+	return nil
+}
+
+func resolveWaitOptions(opts *WaitOptions) (timeout time.Duration, statuses []string) {
+	timeout = defaultWaitTimeout
+	if opts == nil {
+		return timeout, nil
+	}
+	if opts.Timeout > 0 {
+		timeout = opts.Timeout
+	}
+	return timeout, opts.Statuses
 }
 
 func (t *ThreadInstance) AddRefs(ctx context.Context, refs map[string]string) error {

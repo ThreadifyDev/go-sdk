@@ -175,13 +175,31 @@ func (t *grpcTransport) SendContext(ctx context.Context, msg map[string]any) err
 	if err != nil {
 		return err
 	}
-	ctx, timeoutCancel := t.withCallTimeout(ctx, method)
+	callCtx, cleanup, err := t.prepareUnaryCall(ctx, method, id)
+	if err != nil {
+		return err
+	}
+	invoke := func() error {
+		return t.invokeUnary(callCtx, method, action, id, request)
+	}
+	// Correlated requests complete asynchronously so the connection can keep
+	// reading notifications and multiple waits concurrently. Legacy calls without
+	// IDs complete before Send returns, preserving their context lifetime.
+	if id != "" && method != grpcMethodConnect {
+		t.runAsyncUnary(callCtx, action, id, invoke, cleanup)
+		return nil
+	}
+	defer cleanup()
+	return invoke()
+}
+
+func (t *grpcTransport) prepareUnaryCall(ctx context.Context, method, id string) (callCtx context.Context, cleanup func(), err error) {
 	sessionID := t.currentSessionID()
 	if method != grpcMethodConnect && sessionID == "" {
-		timeoutCancel()
-		return errors.New("gRPC session is not connected")
+		return nil, nil, errors.New("gRPC session is not connected")
 	}
-	callCtx, cancel := context.WithCancel(ctx)
+	reqCtx, timeoutCancel := t.withCallTimeout(ctx, method)
+	callCtx, cancel := context.WithCancel(reqCtx)
 	stop := context.AfterFunc(t.ctx, cancel)
 	if sessionID != "" {
 		callCtx = metadata.AppendToOutgoingContext(callCtx, "x-threadify-session", sessionID)
@@ -190,30 +208,27 @@ func (t *grpcTransport) SendContext(ctx context.Context, msg map[string]any) err
 		stop()
 		cancel()
 		timeoutCancel()
-		return err
+		return nil, nil, err
 	}
-	invoke := func() error {
+	cleanup = func() {
 		defer timeoutCancel()
 		defer stop()
 		defer cancel()
 		if id != "" {
-			defer t.unregisterPending(id)
+			t.unregisterPending(id)
 		}
-		return t.invokeUnary(callCtx, method, action, id, request)
 	}
-	// Correlated requests complete asynchronously so the connection can keep
-	// reading notifications and multiple waits concurrently. Legacy calls without
-	// IDs complete before Send returns, preserving their context lifetime.
-	if id != "" && method != grpcMethodConnect {
-		go func() {
-			if err := invoke(); err != nil && ctx.Err() == nil && t.ctx.Err() == nil {
-				s := status.Convert(err)
-				t.enqueue(map[string]any{FieldAction: action, FieldStatus: StatusError, FieldCode: "grpc_" + strings.ToLower(s.Code().String()), FieldMessage: s.Message(), "requestId": id})
-			}
-		}()
-		return nil
-	}
-	return invoke()
+	return callCtx, cleanup, nil
+}
+
+func (t *grpcTransport) runAsyncUnary(callCtx context.Context, action, id string, invoke func() error, cleanup func()) {
+	go func() {
+		defer cleanup()
+		if err := invoke(); err != nil && callCtx.Err() == nil && t.ctx.Err() == nil {
+			s := status.Convert(err)
+			t.enqueue(map[string]any{FieldAction: action, FieldStatus: StatusError, FieldCode: "grpc_" + strings.ToLower(s.Code().String()), FieldMessage: s.Message(), "requestId": id})
+		}
+	}()
 }
 
 func (t *grpcTransport) withCallTimeout(ctx context.Context, method string) (context.Context, context.CancelFunc) {

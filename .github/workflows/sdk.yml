@@ -6,6 +6,10 @@ on:
       - '**/*.go'
       - 'go.mod'
       - 'go.sum'
+      - '.golangci.yml'
+      - 'examples/.golangci.yml'
+      - 'examples/go.mod'
+      - 'examples/go.sum'
       - 'Makefile'
       - '.github/workflows/sdk.yml'
   pull_request:
@@ -13,6 +17,10 @@ on:
       - '**/*.go'
       - 'go.mod'
       - 'go.sum'
+      - '.golangci.yml'
+      - 'examples/.golangci.yml'
+      - 'examples/go.mod'
+      - 'examples/go.sum'
       - 'Makefile'
       - '.github/workflows/sdk.yml'
 
@@ -26,12 +34,26 @@ jobs:
         with:
           go-version: '1.25'
           cache: true
-          cache-dependency-path: go.sum
-      - name: golangci-lint
+          cache-dependency-path: |
+            go.sum
+            examples/go.sum
+      - name: Install golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: latest
-          working-directory: .
+          version: v2.13.2
+          install-only: true
+          skip-cache: true
+      - name: Lint SDK
+        run: |
+          set -euo pipefail
+          golangci-lint config verify
+          golangci-lint run ./...
+      - name: Lint Examples
+        run: |
+          set -euo pipefail
+          cd examples
+          golangci-lint config verify
+          golangci-lint run ./...
 
   test:
     name: Test
@@ -42,7 +64,11 @@ jobs:
         with:
           go-version: '1.25'
           cache: true
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            examples/go.sum
       - name: Run Tests
         working-directory: .
         run: go test -race -cover ./...
+      - name: Build and Test Examples
+        run: cd examples && go build ./... && go test -race ./... -count=1

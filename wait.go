@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 )
 
@@ -102,6 +103,42 @@ func (c *Connection) cancelWait(msg map[string]any, id string) {
 	_ = c.sendWithContext(cancelCtx, map[string]any{FieldAction: "cancelWait", "targetRequestId": id})
 }
 
+func withRequestID(msg map[string]any, id string) map[string]any {
+	envelope := make(map[string]any, len(msg)+1)
+	maps.Copy(envelope, msg)
+	envelope["requestId"] = id
+	return envelope
+}
+
+func (c *Connection) waitDeadlineError(ctx context.Context, msg map[string]any, id string) error {
+	c.cancelWait(msg, id)
+	err := ctx.Err()
+	code := CodeWaitTimeout
+	if errors.Is(err, context.Canceled) {
+		code = "THREADIFY_WAIT_CANCELLED"
+	}
+	message := "Wait ended"
+	if err != nil {
+		message += ": " + err.Error()
+	}
+	return &RequestError{Code: code, Message: message, RequestID: id, Cause: err}
+}
+
+func (c *Connection) validateCorrelatedResponse(ctx context.Context, msg map[string]any, id string, response map[string]any) (map[string]any, error) {
+	// Do not accept an overdue permission when I/O and the timer are both ready.
+	if ctx.Err() != nil {
+		return nil, c.waitDeadlineError(ctx, msg, id)
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		c.cancelWait(msg, id)
+		return nil, &RequestError{Code: CodeWaitTimeout, Message: "Timed out waiting for Engine response", RequestID: id, Cause: context.DeadlineExceeded}
+	}
+	if asString(response[FieldStatus]) != StatusSuccess {
+		return nil, &RequestError{Code: "THREADIFY_REQUEST_FAILED", Message: firstNonEmpty(asString(response[FieldMessage]), "Request failed"), RequestID: id, Response: response}
+	}
+	return response, nil
+}
+
 func (c *Connection) correlatedRequest(ctx context.Context, msg map[string]any, timeout time.Duration) (map[string]any, error) {
 	if err := validateContext(ctx); err != nil {
 		return nil, err
@@ -121,41 +158,16 @@ func (c *Connection) correlatedRequest(ctx context.Context, msg map[string]any, 
 	defer done()
 	c.pendingRequests.Store(id, ch)
 	defer c.pendingRequests.Delete(id)
-	envelope := make(map[string]any, len(msg)+1)
-	for k, v := range msg {
-		envelope[k] = v
-	}
-	envelope["requestId"] = id
-	if err = c.sendWithContext(ctx, envelope); err != nil {
+	if err = c.sendWithContext(ctx, withRequestID(msg, id)); err != nil {
 		return nil, &RequestError{Code: "THREADIFY_CONNECTION_ERROR", Message: err.Error(), RequestID: id, Cause: err}
-	}
-	deadlineError := func() error {
-		c.cancelWait(msg, id)
-		code := CodeWaitTimeout
-		if errors.Is(ctx.Err(), context.Canceled) {
-			code = "THREADIFY_WAIT_CANCELLED"
-		}
-		return &RequestError{Code: code, Message: "Wait ended: " + ctx.Err().Error(), RequestID: id, Cause: ctx.Err()}
 	}
 	select {
 	case <-ctx.Done():
-		return nil, deadlineError()
+		return nil, c.waitDeadlineError(ctx, msg, id)
 	case <-c.stopCh:
 		return nil, &RequestError{Code: "THREADIFY_CONNECTION_CLOSED", Message: "Threadify connection closed; operation outcome may be unknown", RequestID: id}
 	case response := <-ch:
-		// Do not accept an overdue permission when I/O and the timer are both ready.
-		deadline, _ := ctx.Deadline()
-		if ctx.Err() != nil {
-			return nil, deadlineError()
-		}
-		if !time.Now().Before(deadline) {
-			c.cancelWait(msg, id)
-			return nil, &RequestError{Code: CodeWaitTimeout, Message: "Timed out waiting for Engine response", RequestID: id, Cause: context.DeadlineExceeded}
-		}
-		if asString(response[FieldStatus]) != StatusSuccess {
-			return nil, &RequestError{Code: "THREADIFY_REQUEST_FAILED", Message: firstNonEmpty(asString(response[FieldMessage]), "Request failed"), RequestID: id, Response: response}
-		}
-		return response, nil
+		return c.validateCorrelatedResponse(ctx, msg, id, response)
 	}
 }
 func decodeWait(response map[string]any) *WaitResult {
@@ -202,6 +214,42 @@ func checkedValidation(response map[string]any, id string) (*WaitResult, error) 
 	return result, nil
 }
 
+func resolveCanRequest(threadID, stepName string, opts *CanOptions) (msg map[string]any, id string, timeout time.Duration, err error) {
+	var stepContext map[string]any
+	if opts != nil {
+		timeout, id, stepContext = opts.Timeout, opts.InvocationID, opts.Context
+	}
+	timeout, err = waitTimeout(timeout)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if id == "" {
+		id, err = uniqueRequestID()
+		if err != nil {
+			return nil, "", 0, err
+		}
+	}
+	msg = map[string]any{FieldAction: ActionCan, FieldThreadID: threadID, FieldStepName: stepName, "invocationId": id, "await": true, "timeoutMs": int((timeout + time.Millisecond - 1) / time.Millisecond)}
+	if len(stepContext) > 0 {
+		msg[FieldContext] = stepContext
+	}
+	return msg, id, timeout, nil
+}
+
+func checkedPermission(response map[string]any, id string) (*WaitResult, error) {
+	result, err := checkedWait(response)
+	if err != nil {
+		return nil, err
+	}
+	if result.Decision != "allowed" {
+		return nil, &RequestError{Code: "THREADIFY_PERMISSION_DENIED", Message: firstNonEmpty(result.Message, "Permission denied"), InvocationID: id, Response: response}
+	}
+	if result.InvocationID != id {
+		return nil, &RequestError{Code: CodeInvalidWaitResponse, Message: "Engine returned a different invocation", InvocationID: id}
+	}
+	return result, nil
+}
+
 // Can asks whether stepName may run next. The Engine runs the rulebook's `before`
 // rules with opts.Context. When they allow it, the step is reserved for this
 // invocation until it's reported or the grant is cancelled, so two callers can't
@@ -213,25 +261,9 @@ func (t *ThreadInstance) Can(ctx context.Context, stepName string, opts *CanOpti
 	if err := requireNonEmpty("stepName", stepName); err != nil {
 		return nil, err
 	}
-	var timeout time.Duration
-	var id string
-	var stepContext map[string]any
-	if opts != nil {
-		timeout, id, stepContext = opts.Timeout, opts.InvocationID, opts.Context
-	}
-	timeout, err := waitTimeout(timeout)
+	msg, id, timeout, err := resolveCanRequest(t.ThreadID, stepName, opts)
 	if err != nil {
 		return nil, err
-	}
-	if id == "" {
-		id, err = uniqueRequestID()
-		if err != nil {
-			return nil, err
-		}
-	}
-	msg := map[string]any{FieldAction: ActionCan, FieldThreadID: t.ThreadID, FieldStepName: stepName, "invocationId": id, "await": true, "timeoutMs": int((timeout + time.Millisecond - 1) / time.Millisecond)}
-	if len(stepContext) > 0 {
-		msg[FieldContext] = stepContext
 	}
 	response, err := t.conn.correlatedRequest(ctx, msg, timeout)
 	if err != nil {
@@ -241,15 +273,9 @@ func (t *ThreadInstance) Can(ctx context.Context, stepName string, opts *CanOpti
 		}
 		return nil, err
 	}
-	result, err := checkedWait(response)
+	result, err := checkedPermission(response, id)
 	if err != nil {
 		return nil, err
-	}
-	if result.Decision != "allowed" {
-		return nil, &RequestError{Code: "THREADIFY_PERMISSION_DENIED", Message: firstNonEmpty(result.Message, "Permission denied"), InvocationID: id, Response: response}
-	}
-	if result.InvocationID != id {
-		return nil, &RequestError{Code: CodeInvalidWaitResponse, Message: "Engine returned a different invocation", InvocationID: id}
 	}
 	grant := &PermissionGrant{WaitResult: *result, thread: t}
 	t.runtime().invocationGrants.Store(stepName, grant)
