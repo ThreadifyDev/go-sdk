@@ -4,11 +4,11 @@
 
 ### Added
 
-* Opt-in native gRPC with `WithGRPC()`, `WithTransport("grpc")`, or `Config.Transport`. Commands use typed protobuf RPCs, notifications use a server stream, ACKs are unary, and caller cancellation reaches the server. Engine URL prefixes and GraphQL reads are preserved. Multi-instance ingress must preserve session affinity; no automatic downgrade or operation replay occurs.
 * `StepReportError` wraps step reporting failures separately from callback errors; `IsDuplicateError` detects duplicate step rejections.
 
 ### Changed (breaking)
 
+* Native HTTP/2 gRPC (`/threadify.v1.ThreadifyService/*`) is now the sole SDK transport, replacing the legacy WebSocket transport and dropping the `github.com/gorilla/websocket` dependency. Commands use typed protobuf RPCs, notifications and triggered steps use the `Watch` server stream, ACKs are unary, and caller cancellation reaches the server. Engine URL prefixes and GraphQL reads are preserved. Multi-instance ingress must preserve session affinity (`x-threadify-session`); no automatic fallback or operation replay occurs.
 * Register trigger-only steps with `StepDefinition{TriggerOnly: true}` and `WithSteps`. Queue a run from a rulebook with `ctx.triggerStep(name, input)`.
 
 * Steps now run inside callbacks. Use `thread.Step(name).Run(ctx, fn)`, `conn.Step(key, name).Run(ctx, fn)` or `conn.StepByID(id, name).Run(ctx, fn)`. The callback receives a `*StepContext` and sends one final report on exit. Use `RunWithResult` for acknowledgement and validation, or `RunStep` and `RunStepAs` for typed results.
@@ -27,7 +27,7 @@
 ### Fixed
 
 * `ArchivedStep.SubSteps` now passes `$threadId: ID!` to match the Engine GraphQL schema.
-* Step and rule notification subscriptions now send the Engine's `step.*` and `rule.*` event types. Translating these into source labels (`execution.*` and `validation.*`) prevented callbacks from receiving live events on either WebSocket or gRPC.
+* Step and rule notification subscriptions now send the Engine's `step.*` and `rule.*` event types. Translating these into source labels (`execution.*` and `validation.*`) prevented callbacks from receiving live events.
 
 Needs an Engine that supports the `can` action and looking-back `waitFor`.
 

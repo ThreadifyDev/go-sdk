@@ -4,8 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
+	"net"
 	"reflect"
 	"strings"
 	"sync"
@@ -13,98 +12,209 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/ThreadifyDev/go-sdk/internal/sdkpb"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/dynamicpb"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
+var jobGRPCMethodActions = map[string]string{
+	"Connect":         ActionConnect,
+	"CloseConnection": "closeConnection",
+	"Heartbeat":       ActionHeartbeat,
+	"RegisterJobs":    ActionRegisterJobs,
+	"JobHeartbeat":    ActionJobHeartbeat,
+	"JobStepLoad":     ActionJobStepLoad,
+	"JobStepSave":     ActionJobStepSave,
+	"JobComplete":     ActionJobComplete,
+	"JobFail":         ActionJobFail,
+	"JobRelease":      ActionJobRelease,
+}
+
+func jsonToOperationResponse(fields map[string]any) *sdkpb.OperationResponse {
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		panic(err)
+	}
+	var normalized map[string]any
+	if err := json.Unmarshal(raw, &normalized); err != nil {
+		panic(err)
+	}
+	data, err := structpb.NewStruct(normalized)
+	if err != nil {
+		panic(err)
+	}
+	return &sdkpb.OperationResponse{
+		Status:  asString(normalized[FieldStatus]),
+		Code:    asString(normalized[FieldCode]),
+		Message: asString(normalized[FieldMessage]),
+		Data:    data,
+	}
+}
+
 type mockAppJobEngine struct {
-	server   *httptest.Server
-	mu       sync.Mutex
-	clientWS *websocket.Conn
-	writeMu  sync.Mutex
-	seen     []map[string]any
+	url       string
+	mu        sync.Mutex
+	seen      []map[string]any
+	pushCh    chan *sdkpb.OperationResponse
+	closed    chan struct{}
+	closeOnce sync.Once
 }
 
 func startMockAppJobEngine(t *testing.T, handler func(send func(map[string]any), msg map[string]any)) *mockAppJobEngine {
 	t.Helper()
-	eng := &mockAppJobEngine{}
-	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/threads", func(w http.ResponseWriter, r *http.Request) {
-		ws, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
+	eng := &mockAppJobEngine{
+		pushCh: make(chan *sdkpb.OperationResponse, 16),
+		closed: make(chan struct{}),
+	}
+	const sessionID = "job-test-session"
+	authenticate := func(ctx context.Context) error {
+		md, _ := metadata.FromIncomingContext(ctx)
+		if values := md.Get("x-threadify-session"); len(values) != 1 || values[0] != sessionID {
+			return status.Error(codes.Unauthenticated, "unknown session")
 		}
-		eng.mu.Lock()
-		eng.clientWS = ws
-		eng.mu.Unlock()
+		return nil
+	}
 
-		send := func(m map[string]any) {
-			eng.writeMu.Lock()
-			defer eng.writeMu.Unlock()
-			_ = ws.WriteJSON(m)
+	service := (&sdkpb.OperationResponse{}).ProtoReflect().Descriptor().ParentFile().Services().ByName("ThreadifyService")
+	desc := grpc.ServiceDesc{
+		ServiceName: grpcService,
+		HandlerType: (*interface{})(nil),
+	}
+	for i := 0; i < service.Methods().Len(); i++ {
+		method := service.Methods().Get(i)
+		methodName := string(method.Name())
+		if methodName == "Watch" {
+			continue
 		}
+		desc.Methods = append(desc.Methods, grpc.MethodDesc{
+			MethodName: methodName,
+			Handler: func(_ any, ctx context.Context, decode func(any) error, _ grpc.UnaryServerInterceptor) (any, error) {
+				req := dynamicpb.NewMessage(method.Input())
+				if err := decode(req); err != nil {
+					return nil, err
+				}
+				raw, err := protojson.Marshal(req)
+				if err != nil {
+					return nil, err
+				}
+				msg := map[string]any{}
+				if err := json.Unmarshal(raw, &msg); err != nil {
+					return nil, err
+				}
+				action := jobGRPCMethodActions[methodName]
+				if action == "" {
+					action = methodName
+				}
+				msg[FieldAction] = action
 
-		for {
-			_, raw, err := ws.ReadMessage()
-			if err != nil {
-				return
-			}
-			var msg map[string]any
-			if err := json.Unmarshal(raw, &msg); err != nil {
-				continue
-			}
-			eng.mu.Lock()
-			eng.seen = append(eng.seen, msg)
-			eng.mu.Unlock()
+				eng.mu.Lock()
+				eng.seen = append(eng.seen, msg)
+				eng.mu.Unlock()
 
-			action := asString(msg[FieldAction])
-			if action == ActionConnect {
-				send(map[string]any{
-					FieldAction: ActionConnect,
-					FieldStatus: StatusSuccess,
-					"ownerId":   "u-1",
-					"companyId": "co-1",
-				})
-				continue
+				if action == ActionConnect {
+					resp := jsonToOperationResponse(map[string]any{
+						FieldAction: ActionConnect,
+						FieldStatus: StatusSuccess,
+						"ownerId":   "u-1",
+						"companyId": "co-1",
+					})
+					resp.SessionId = sessionID
+					return resp, nil
+				}
+				if err := authenticate(ctx); err != nil {
+					return nil, err
+				}
+				if action == "closeConnection" {
+					eng.closeOnce.Do(func() { close(eng.closed) })
+					return jsonToOperationResponse(map[string]any{
+						FieldAction: "closeConnection",
+						FieldStatus: StatusSuccess,
+					}), nil
+				}
+				if action == ActionJobStepLoad && asInt(msg["seq"]) == 0 {
+					return jsonToOperationResponse(map[string]any{
+						FieldAction: action,
+						FieldStatus: StatusSuccess,
+						"requestId": msg["requestId"],
+						"hit":       false,
+					}), nil
+				}
+				var reply *sdkpb.OperationResponse
+				send := func(m map[string]any) {
+					reply = jsonToOperationResponse(m)
+				}
+				if handler != nil {
+					handler(send, msg)
+				}
+				if reply == nil {
+					reply = jsonToOperationResponse(map[string]any{
+						FieldAction: action,
+						FieldStatus: StatusSuccess,
+						"requestId": msg["requestId"],
+					})
+				}
+				return reply, nil
+			},
+		})
+	}
+	desc.Streams = []grpc.StreamDesc{{
+		StreamName:    "Watch",
+		ServerStreams: true,
+		Handler: func(_ any, stream grpc.ServerStream) error {
+			if err := stream.RecvMsg(&sdkpb.EmptyRequest{}); err != nil {
+				return err
 			}
-			if action == "closeConnection" {
-				send(map[string]any{
-					FieldAction: "closeConnection",
-					FieldStatus: StatusSuccess,
-				})
-				continue
+			if err := authenticate(stream.Context()); err != nil {
+				return err
 			}
-			if action == ActionJobStepLoad && asInt(msg["seq"]) == 0 {
-				send(map[string]any{FieldAction: action, FieldStatus: StatusSuccess, "requestId": msg["requestId"], "hit": false})
-				continue
+			if err := stream.SendMsg(jsonToOperationResponse(map[string]any{
+				FieldAction: "ready",
+				FieldStatus: StatusSuccess,
+			})); err != nil {
+				return err
 			}
-			if handler != nil {
-				handler(send, msg)
+			for {
+				select {
+				case frame := <-eng.pushCh:
+					if err := stream.SendMsg(frame); err != nil {
+						return err
+					}
+				case <-stream.Context().Done():
+					return stream.Context().Err()
+				case <-eng.closed:
+					return nil
+				}
 			}
-		}
-	})
-	eng.server = httptest.NewServer(mux)
+		},
+	}}
+
+	server := grpc.NewServer()
+	server.RegisterService(&desc, eng)
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.url = "http://" + listener.Addr().String()
+	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() {
-		eng.mu.Lock()
-		if eng.clientWS != nil {
-			_ = eng.clientWS.Close()
-		}
-		eng.mu.Unlock()
-		eng.server.Close()
+		eng.closeOnce.Do(func() { close(eng.closed) })
+		server.Stop()
+		_ = listener.Close()
 	})
 	return eng
 }
 
 func (e *mockAppJobEngine) push(msg map[string]any) {
-	e.mu.Lock()
-	ws := e.clientWS
-	e.mu.Unlock()
-	if ws == nil {
-		return
+	frame := jsonToOperationResponse(msg)
+	select {
+	case e.pushCh <- frame:
+	case <-e.closed:
 	}
-	e.writeMu.Lock()
-	defer e.writeMu.Unlock()
-	_ = ws.WriteJSON(msg)
 }
 
 func (e *mockAppJobEngine) messages() []map[string]any {
@@ -249,7 +359,7 @@ func TestAppJobLifecycleCheckpointReplayAndOutput(t *testing.T) {
 		},
 	}
 
-	conn, err := Connect(context.Background(), eng.server.URL, "test-key",
+	conn, err := Connect(context.Background(), eng.url, "test-key",
 		WithServiceName("order-service"),
 		WithSteps(fulfill),
 		WithStepConcurrency(5),
@@ -374,7 +484,7 @@ func TestAppJobNonRetryableErrorAndGracefulShutdownRelease(t *testing.T) {
 		},
 	}
 
-	conn, err := Connect(context.Background(), eng.server.URL, "test-key",
+	conn, err := Connect(context.Background(), eng.url, "test-key",
 		WithServiceName("order-service"),
 		WithSteps(nonRetryJob, slowJob),
 		WithStepConcurrency(4),
@@ -453,7 +563,7 @@ func TestAppJobHeartbeatLeaseLostCancelsRun(t *testing.T) {
 		},
 	}
 
-	conn, err := Connect(context.Background(), eng.server.URL, "test-key",
+	conn, err := Connect(context.Background(), eng.url, "test-key",
 		WithServiceName("order-service"),
 		WithSteps(hbJob),
 	)
@@ -518,7 +628,7 @@ func TestAppJobValidationConflictsAndConcurrencyLimit(t *testing.T) {
 			})
 		}
 	})
-	if _, err := Connect(context.Background(), conflictEng.server.URL, "k", WithSteps(j1)); err == nil || !strings.Contains(err.Error(), "already defined as a hosted job") {
+	if _, err := Connect(context.Background(), conflictEng.url, "k", WithSteps(j1)); err == nil || !strings.Contains(err.Error(), "already defined as a hosted job") {
 		t.Fatalf("expected conflict error from Connect, got %v", err)
 	}
 
@@ -557,7 +667,7 @@ func TestAppJobValidationConflictsAndConcurrencyLimit(t *testing.T) {
 		},
 	}
 	factory := Create(&Config{
-		EngineURL:       eng.server.URL,
+		EngineURL:       eng.url,
 		APIKey:          "k",
 		ServiceName:     "svc",
 		Steps:           []StepDefinition{oneJob},

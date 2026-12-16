@@ -40,28 +40,17 @@ func main() {
 ```
 
 The Engine URL is required: Threadify is self-hosted, so there is no default
-Engine. Use the URL from **Settings → Engine**. The SDK derives the WebSocket and
-GraphQL paths from it, keeping any reverse-proxy prefix. `Create(&Config{...})`
-needs `EngineURL` too.
-
-To use native gRPC, select it explicitly:
-
-```go
-conn, err := threadify.Connect(ctx, "https://threadify.example.com", apiKey,
-    threadify.WithGRPC(),
-)
-```
-
-`WithTransport("grpc")` and `Config{Transport: "grpc"}` select the same transport.
-WebSocket remains the default during migration. A failed gRPC connection never
-falls back or replays an operation automatically. Both transports use the same step API.
-Archived reads still use GraphQL.
+Engine. Use the URL from **Settings → Engine**. The SDK connects over native
+HTTP/2 gRPC and derives the gRPC and GraphQL paths from the Engine URL, keeping
+any reverse-proxy prefix. `Create(&Config{...})` needs `EngineURL` too.
 
 The Engine ingress must support native HTTP/2 gRPC at
 `/threadify.v1.ThreadifyService/*` under the supplied URL prefix. `https://` uses
-verified TLS; an explicit `http://` URL uses cleartext HTTP/2. Native connections
-open a server stream for notifications, and acknowledge them using unary calls.
-Caller deadlines and cancellation apply to individual RPCs.
+verified TLS; an explicit `http://` URL uses cleartext HTTP/2. Connections open a
+server stream (`Watch`) for notifications and triggered steps, and send commands
+and acknowledgements using unary RPCs. Caller deadlines and cancellation apply to
+individual RPCs. Archived reads use GraphQL at `<engineURL>/graphql`. A failed
+gRPC connection never falls back or replays an operation automatically.
 
 Sessions belong to the Engine that accepted `Connect`. Use a URL pinned to one
 Engine instance, or ingress routing that preserves that session's mapping using

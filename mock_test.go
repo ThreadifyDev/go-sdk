@@ -6,7 +6,7 @@ import (
 	"sync"
 )
 
-// mockTransport is a test helper that simulates WebSocket communication.
+// mockTransport is an in-memory test helper transport.
 type mockTransport struct {
 	mu        sync.Mutex
 	sent      []map[string]any
@@ -62,13 +62,11 @@ func (m *mockTransport) enqueueResponse(msg map[string]any) {
 	m.recvQueue <- msg
 }
 
-// mockDialer returns a pre-configured mockTransport.
-type mockDialer struct {
-	transport *mockTransport
-}
-
-func (d *mockDialer) Dial(_ context.Context, _ string) (Transport, error) {
-	return d.transport, nil
+// withMockTransport returns an internal Option that injects an in-memory test transport.
+func withMockTransport(tr transport) Option {
+	return withDialer(func(context.Context, string) (transport, error) {
+		return tr, nil
+	})
 }
 
 // newTestConnection creates a Connection backed by a mock transport.
@@ -90,7 +88,7 @@ func newTestConnection(t interface {
 
 	conn, err := Connect(ctx, "https://engine.test", "test-api-key",
 		WithServiceName("test-service"),
-		WithDialer(&mockDialer{transport: mt}),
+		withMockTransport(mt),
 	)
 	if err != nil {
 		t.Fatal("failed to create test connection:", err)

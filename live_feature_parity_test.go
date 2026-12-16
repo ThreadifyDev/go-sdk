@@ -23,16 +23,12 @@ func TestLiveFeatureParity(t *testing.T) {
 	if base == "" || key == "" {
 		t.Skip("requires the Engine's explicit live feature fixture")
 	}
-	transport := os.Getenv("THREADIFY_TEST_TRANSPORT")
-	if transport != "grpc" && transport != "websocket" {
-		t.Fatal("explicit test transport required")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 	defer cancel()
 	suffix, err := uniqueRequestID()
 	liveNoError(t, err)
 	connect := func(t *testing.T, token, name string) *Connection {
-		conn, err := Connect(ctx, base, token, WithTransport(transport), WithServiceName(name), WithRequestTimeout(15*time.Second))
+		conn, err := Connect(ctx, base, token, WithServiceName(name), WithRequestTimeout(15*time.Second))
 		liveNoError(t, err)
 		t.Cleanup(func() { _ = conn.Close() })
 		return conn

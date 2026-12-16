@@ -90,15 +90,11 @@ func (e *engineTransport) last() map[string]any {
 	return e.sent[len(e.sent)-1]
 }
 
-type engineDialer struct{ t *engineTransport }
-
-func (d engineDialer) Dial(context.Context, string) (Transport, error) { return d.t, nil }
-
 func connectEngine(t *testing.T, respond func(map[string]any) map[string]any) (*Connection, *engineTransport) {
 	t.Helper()
 	et := &engineTransport{in: make(chan map[string]any, 100), respond: respond}
 	et.in <- map[string]any{FieldAction: "connect", FieldStatus: StatusSuccess}
-	conn, err := Connect(context.Background(), "https://engine.test", "key", WithServiceName("minion-focus"), WithDialer(engineDialer{et}))
+	conn, err := Connect(context.Background(), "https://engine.test", "key", WithServiceName("minion-focus"), withMockTransport(et))
 	if err != nil {
 		t.Fatal(err)
 	}

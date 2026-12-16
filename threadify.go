@@ -50,21 +50,11 @@ func WithRequestTimeout(d time.Duration) Option {
 	}
 }
 
-func WithDialer(d Dialer) Option {
+func withDialer(fn dialFunc) Option {
 	return func(o *ConnectOptions) {
-		o.Dialer = d
+		o.dial = fn
 	}
 }
-
-// WithTransport chooses "grpc" or "websocket" (the compatibility default).
-// The gRPC transport requires HTTP/2 support and session affinity at the Engine
-// ingress. A failed gRPC connection never falls back to WebSocket.
-func WithTransport(name string) Option {
-	return func(o *ConnectOptions) { o.Transport = name }
-}
-
-// WithGRPC selects native gRPC for commands and notification delivery.
-func WithGRPC() Option { return WithTransport(transportGRPC) }
 
 // WithSteps registers trigger-only steps on the connection.
 func WithSteps(steps ...StepDefinition) Option {
@@ -81,9 +71,9 @@ func WithStepConcurrency(n int) Option {
 	}
 }
 
-// Connect opens a connection to your Threadify Engine. engineURL is the
-// Engine's base URL, such as https://threadify.example.com; the SDK derives
-// its WebSocket and GraphQL paths, keeping any reverse-proxy prefix.
+// Connect opens a native gRPC connection to your Threadify Engine. engineURL is
+// the Engine's base URL, such as https://threadify.example.com; the SDK derives
+// its gRPC and GraphQL paths, keeping any reverse-proxy prefix.
 func Connect(ctx context.Context, engineURL, apiKey string, opts ...Option) (*Connection, error) {
 	if err := validateContext(ctx); err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
@@ -100,17 +90,17 @@ func Connect(ctx context.Context, engineURL, apiKey string, opts ...Option) (*Co
 	dialCtx, cancel := context.WithTimeout(ctx, o.ConnectTimeout)
 	defer cancel()
 
-	transport, err := dialTransport(dialCtx, engineURL, &o)
+	tr, err := dialTransport(dialCtx, engineURL, &o)
 	if err != nil {
 		return nil, fmt.Errorf("dial: %w", err)
 	}
 
-	if err := sendConnectHandshake(dialCtx, transport, apiKey, &o); err != nil {
-		_ = transport.Close()
+	if err := sendConnectHandshake(dialCtx, tr, apiKey, &o); err != nil {
+		_ = tr.Close()
 		return nil, err
 	}
 
-	conn := newConnection(transport, apiKey, o.ServiceName, &o)
+	conn := newConnection(tr, apiKey, o.ServiceName, &o)
 	if len(o.Steps) > 0 {
 		if _, regErr := conn.jobRunner.register(dialCtx, o.Steps, o.StepConcurrency); regErr != nil {
 			_ = conn.closeNow()
@@ -120,14 +110,14 @@ func Connect(ctx context.Context, engineURL, apiKey string, opts ...Option) (*Co
 	return conn, nil
 }
 
-func dialTransport(dialCtx context.Context, engineURL string, o *ConnectOptions) (Transport, error) {
-	if o.Transport == transportGRPC {
-		return newGRPCTransport(engineURL, o.ConnectTimeout, o.RequestTimeout)
+func dialTransport(dialCtx context.Context, engineURL string, o *ConnectOptions) (transport, error) {
+	if o.dial != nil {
+		return o.dial(dialCtx, engineURL)
 	}
-	return o.Dialer.Dial(dialCtx, o.wsURL)
+	return newGRPCTransport(engineURL, o.ConnectTimeout, o.RequestTimeout)
 }
 
-func sendConnectHandshake(dialCtx context.Context, transport Transport, apiKey string, o *ConnectOptions) error {
+func sendConnectHandshake(dialCtx context.Context, tr transport, apiKey string, o *ConnectOptions) error {
 	connectMsg := map[string]any{
 		FieldAction:      ActionConnect,
 		FieldAPIKey:      apiKey,
@@ -136,12 +126,12 @@ func sendConnectHandshake(dialCtx context.Context, transport Transport, apiKey s
 	}
 
 	var err error
-	if sender, ok := transport.(interface {
+	if sender, ok := tr.(interface {
 		SendContext(context.Context, map[string]any) error
 	}); ok {
 		err = sender.SendContext(dialCtx, connectMsg)
 	} else {
-		err = transport.Send(connectMsg)
+		err = tr.Send(connectMsg)
 	}
 	if err != nil {
 		return fmt.Errorf("send connect: %w", err)
@@ -154,7 +144,7 @@ func sendConnectHandshake(dialCtx context.Context, transport Transport, apiKey s
 
 	ch := make(chan result, 1)
 	go func() {
-		msg, recvErr := transport.Recv()
+		msg, recvErr := tr.Recv()
 		ch <- result{msg, recvErr}
 	}()
 
@@ -191,7 +181,6 @@ type Config struct {
 	ServiceName     string
 	Debug           bool
 	RequestTimeout  time.Duration
-	Transport       string
 	Steps           []StepDefinition
 	StepConcurrency int
 }
@@ -208,9 +197,6 @@ func (f *Factory) Connect(ctx context.Context) (*Connection, error) {
 func (f *Factory) connectOptions() []Option {
 	opts := []Option{
 		WithDebug(f.config.Debug),
-	}
-	if f.config.Transport != "" {
-		opts = append(opts, WithTransport(f.config.Transport))
 	}
 	if f.config.ServiceName != "" {
 		opts = append(opts, WithServiceName(f.config.ServiceName))
@@ -233,11 +219,11 @@ func resolveConnectOptions(engineURL string, opts []Option) (ConnectOptions, err
 		opt(&o)
 	}
 
-	ws, gql, err := engineEndpoints(engineURL)
+	gql, err := engineEndpoints(engineURL)
 	if err != nil {
 		return ConnectOptions{}, err
 	}
-	o.wsURL, o.graphqlURL = ws, gql
+	o.graphqlURL = gql
 	o = o.withDefaults()
 	if err := o.validate(); err != nil {
 		return ConnectOptions{}, err

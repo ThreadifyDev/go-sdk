@@ -16,7 +16,7 @@ import (
 func grpcParityConnection(t *testing.T) (*Connection, *grpcTestEngine) {
 	t.Helper()
 	url, engine := newGRPCTestEngine(t, "")
-	conn, err := Connect(context.Background(), url, "test-api-key", WithGRPC(), WithServiceName("orders-service"))
+	conn, err := Connect(context.Background(), url, "test-api-key", WithServiceName("orders-service"))
 	if err != nil {
 		t.Fatal(err)
 	}

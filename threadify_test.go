@@ -49,7 +49,7 @@ func TestConnect_InvalidMaxInFlight(t *testing.T) {
 	_, err := Connect(ctx, "https://example.com", "key",
 		WithServiceName("service"),
 		WithMaxInFlight(200),
-		WithDialer(&mockDialer{transport: mt}),
+		withMockTransport(mt),
 	)
 	if err == nil {
 		t.Error("expected error for maxInFlight > 100")
@@ -76,7 +76,7 @@ func TestConnect_ServerRejectsConnection(t *testing.T) {
 	ctx := context.Background()
 	_, err := Connect(ctx, "https://example.com", "bad-key",
 		WithServiceName("service"),
-		WithDialer(&mockDialer{transport: mt}),
+		withMockTransport(mt),
 	)
 	if err == nil {
 		t.Error("expected error for rejected connection")
@@ -94,7 +94,7 @@ func TestConnect_Timeout(t *testing.T) {
 	_, err := Connect(ctx, "https://example.com", "key",
 		WithServiceName("service"),
 		WithConnectTimeout(100*time.Millisecond),
-		WithDialer(&mockDialer{transport: mt}),
+		withMockTransport(mt),
 	)
 	if err == nil {
 		t.Error("expected timeout error")
@@ -115,8 +115,8 @@ func TestCreate(t *testing.T) {
 
 func TestConnect_RequiresEngineURL(t *testing.T) {
 	ctx := context.Background()
-	for _, engineURL := range []string{"", "   ", "engine.test", "ws://engine.test", "https://user:pw@engine.test"} {
-		_, err := Connect(ctx, engineURL, "key", WithDialer(&mockDialer{transport: newMockTransport()}))
+	for _, engineURL := range []string{"", "   ", "engine.test", "ws://engine.test", "wss://engine.test", "https://user:pw@engine.test", "http://engine.test:99999"} {
+		_, err := Connect(ctx, engineURL, "key", withMockTransport(newMockTransport()))
 		if err == nil || !strings.Contains(err.Error(), "engineURL") {
 			t.Errorf("Connect(%q) error = %v, want an engineURL error", engineURL, err)
 		}
@@ -391,7 +391,7 @@ func TestConnection_Join_RejectsBothTokenAndThreadID(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(mt.getSent()) != before {
-		t.Fatal("must not send a WebSocket message when both join options are set")
+		t.Fatal("must not send a request when both join options are set")
 	}
 }
 

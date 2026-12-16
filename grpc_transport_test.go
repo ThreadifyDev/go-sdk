@@ -132,6 +132,11 @@ func (e *grpcTestEngine) unary(ctx context.Context, method string, fields map[st
 	respond := e.respond
 	e.mu.Unlock()
 	if method == "Connect" {
+		if respond != nil {
+			if response, err := respond(ctx, method, fields); response != nil || err != nil {
+				return response, err
+			}
+		}
 		if fields["apiKey"] != "test-api-key" {
 			return nil, status.Error(codes.Unauthenticated, "invalid API key")
 		}
@@ -233,7 +238,7 @@ func (e *grpcTestEngine) find(method string) (grpcTestCall, bool) {
 
 func TestGRPCSDKTypedOperationsAndProxyPrefix(t *testing.T) {
 	url, engine := newGRPCTestEngine(t, "/proxy/customer")
-	conn, err := Connect(context.Background(), url, "test-api-key", WithGRPC(), WithServiceName("orders"))
+	conn, err := Connect(context.Background(), url, "test-api-key", WithServiceName("orders"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +280,7 @@ func TestGRPCSDKTypedOperationsAndProxyPrefix(t *testing.T) {
 
 func TestGRPCConcurrentWaitCancellationKeepsSession(t *testing.T) {
 	url, engine := newGRPCTestEngine(t, "")
-	conn, err := Connect(context.Background(), url, "test-api-key", WithGRPC())
+	conn, err := Connect(context.Background(), url, "test-api-key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +322,7 @@ func TestGRPCConcurrentWaitCancellationKeepsSession(t *testing.T) {
 
 func TestGRPCNotificationsUseSeparateUnaryAcknowledgements(t *testing.T) {
 	url, engine := newGRPCTestEngine(t, "")
-	conn, err := Connect(context.Background(), url, "test-api-key", WithGRPC())
+	conn, err := Connect(context.Background(), url, "test-api-key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +380,7 @@ func TestGRPCSendRetainsCorrelatedRequestUntilReply(t *testing.T) {
 
 func TestGRPCRejectedCredentialsDoNotFallbackOrReplay(t *testing.T) {
 	url, engine := newGRPCTestEngine(t, "")
-	if _, err := Connect(context.Background(), url, "wrong-key", WithGRPC()); status.Code(errors.Unwrap(err)) != codes.Unauthenticated {
+	if _, err := Connect(context.Background(), url, "wrong-key"); status.Code(errors.Unwrap(err)) != codes.Unauthenticated {
 		t.Fatalf("expected gRPC Unauthenticated, got %v", err)
 	}
 	engine.mu.Lock()
@@ -386,16 +391,21 @@ func TestGRPCRejectedCredentialsDoNotFallbackOrReplay(t *testing.T) {
 }
 
 func TestGRPCOptionsValidateBeforeDial(t *testing.T) {
-	if _, err := Connect(context.Background(), "http://localhost", "key", WithTransport("typo")); err == nil {
-		t.Fatal("invalid transport accepted")
+	for _, badURL := range []string{"", "ws://localhost", "wss://localhost", "http://localhost:99999", "https://user:pass@localhost"} {
+		if _, err := Connect(context.Background(), badURL, "key"); err == nil {
+			t.Fatalf("invalid engine URL %q accepted", badURL)
+		}
 	}
-	if _, err := Connect(context.Background(), "http://localhost", "key", WithGRPC(), WithDialer(&mockDialer{})); err == nil {
-		t.Fatal("custom WebSocket dialer accepted with gRPC")
+	if _, err := Connect(context.Background(), "http://localhost", "key", WithMaxInFlight(200)); err == nil {
+		t.Fatal("invalid maxInFlight accepted")
 	}
-	factory := Create(&Config{EngineURL: "http://localhost", APIKey: "key", Transport: "grpc"})
+	if _, err := Connect(context.Background(), "http://localhost", "key", WithRequestTimeout(-time.Second)); err == nil {
+		t.Fatal("negative requestTimeout accepted")
+	}
+	factory := Create(&Config{EngineURL: "http://localhost/proxy", APIKey: "key", ServiceName: "orders", RequestTimeout: 2 * time.Second})
 	opts, err := resolveConnectOptions(factory.config.EngineURL, factory.connectOptions())
-	if err != nil || opts.Transport != "grpc" {
-		t.Fatalf("factory transport = %#v, %v", opts, err)
+	if err != nil || opts.graphqlURL != "http://localhost/proxy/graphql" || opts.ServiceName != "orders" || opts.RequestTimeout != 2*time.Second {
+		t.Fatalf("factory options = %#v, %v", opts, err)
 	}
 }
 
@@ -404,7 +414,7 @@ func TestGRPCShutdownRespectsCallerDeadline(t *testing.T) {
 	engine.mu.Lock()
 	engine.hangClose = true
 	engine.mu.Unlock()
-	conn, err := Connect(context.Background(), url, "test-api-key", WithGRPC())
+	conn, err := Connect(context.Background(), url, "test-api-key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +434,7 @@ func TestGRPCShutdownRespectsCallerDeadline(t *testing.T) {
 
 func TestGRPCWatchFailureClosesChannelWithoutReconnect(t *testing.T) {
 	url, engine := newGRPCTestEngine(t, "")
-	conn, err := Connect(context.Background(), url, "test-api-key", WithGRPC())
+	conn, err := Connect(context.Background(), url, "test-api-key")
 	if err != nil {
 		t.Fatal(err)
 	}

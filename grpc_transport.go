@@ -61,9 +61,9 @@ type grpcTransport struct {
 }
 
 func newGRPCTransport(engineURL string, connectTimeout, requestTimeout time.Duration) (*grpcTransport, error) {
-	// Validate through the same path as WebSocket/GraphQL, including credentials,
+	// Validate through the same path as GraphQL, including credentials,
 	// malformed ports, and fragments, before creating a channel.
-	if _, _, err := engineEndpoints(engineURL); err != nil {
+	if _, err := engineEndpoints(engineURL); err != nil {
 		return nil, err
 	}
 	u, err := url.Parse(strings.TrimSpace(engineURL))
@@ -171,10 +171,6 @@ func (t *grpcTransport) SendContext(ctx context.Context, msg map[string]any) err
 		return t.failure()
 	}
 	action, id := asString(msg[FieldAction]), asString(msg["requestId"])
-	if action == "cancelWait" {
-		t.CancelRequest(asString(msg["targetRequestId"]))
-		return nil
-	}
 	method, request, err := grpcRequest(msg)
 	if err != nil {
 		return err

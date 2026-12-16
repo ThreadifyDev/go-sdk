@@ -78,8 +78,8 @@ func TestConnectOptions_withDefaults(t *testing.T) {
 	opts := ConnectOptions{}
 	opts = opts.withDefaults()
 
-	if opts.wsURL != "" || opts.graphqlURL != "" {
-		t.Errorf("there is no default Engine; got wsURL %q, graphqlURL %q", opts.wsURL, opts.graphqlURL)
+	if opts.graphqlURL != "" {
+		t.Errorf("there is no default Engine; got graphqlURL %q", opts.graphqlURL)
 	}
 	if opts.RequestTimeout != time.Second {
 		t.Errorf("expected default RequestTimeout to be 1s, got %v", opts.RequestTimeout)
@@ -88,7 +88,7 @@ func TestConnectOptions_withDefaults(t *testing.T) {
 
 func TestConnectOptions_Validate(t *testing.T) {
 	opts := (&ConnectOptions{
-		wsURL:       "wss://example.com/threads",
+		graphqlURL:  "https://example.com/graphql",
 		MaxInFlight: 10,
 	}).withDefaults()
 	if err := opts.validate(); err != nil {
@@ -106,12 +106,12 @@ func TestConnectOptions_Validate(t *testing.T) {
 	}
 
 	opts.MaxInFlight = 10
-	opts.wsURL = ""
+	opts.graphqlURL = ""
 	if err := opts.validate(); err == nil {
 		t.Error("expected error without an Engine URL")
 	}
 
-	opts.wsURL = "wss://example.com/threads"
+	opts.graphqlURL = "https://example.com/graphql"
 	opts.RequestTimeout = -time.Second
 	if err := opts.validate(); err == nil {
 		t.Error("expected error for negative RequestTimeout")

@@ -26,7 +26,7 @@ const (
 type NotificationHandler func(*Notification)
 
 type Connection struct {
-	transport      Transport
+	transport      transport
 	apiKey         string
 	serviceName    string
 	graphqlURL     string
@@ -64,9 +64,9 @@ type Connection struct {
 	jobRunner *appJobRunner
 }
 
-func newConnection(transport Transport, apiKey, serviceName string, opts *ConnectOptions) *Connection {
+func newConnection(tr transport, apiKey, serviceName string, opts *ConnectOptions) *Connection {
 	c := &Connection{
-		transport:      transport,
+		transport:      tr,
 		apiKey:         apiKey,
 		serviceName:    serviceName,
 		graphqlURL:     opts.graphqlURL,
@@ -199,10 +199,10 @@ func (c *Connection) sendWithContext(ctx context.Context, msg map[string]any) er
 	if !connected {
 		return fmt.Errorf("threadify is not connected")
 	}
-	if transport, ok := c.transport.(interface {
+	if sender, ok := c.transport.(interface {
 		SendContext(context.Context, map[string]any) error
 	}); ok {
-		return transport.SendContext(ctx, msg)
+		return sender.SendContext(ctx, msg)
 	}
 	return c.transport.Send(msg)
 }

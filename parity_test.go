@@ -8,6 +8,10 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/ThreadifyDev/go-sdk/internal/sdkpb"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func nextParityRequest(t *testing.T, mt *mockTransport, action string, after int) map[string]any {
@@ -33,18 +37,18 @@ func parityReply(mt *mockTransport, request map[string]any, fields map[string]an
 	mt.enqueueResponse(response)
 }
 func TestParityEngineURL(t *testing.T) {
-	ws, gql, err := engineEndpoints("https://example.com/proxy/threads/customer/")
-	if err != nil || ws != "wss://example.com/proxy/threads/customer/threads" || gql != "https://example.com/proxy/threads/customer/graphql" {
-		t.Fatalf("%s %s %v", ws, gql, err)
+	gql, err := engineEndpoints("https://example.com/proxy/engine/customer/")
+	if err != nil || gql != "https://example.com/proxy/engine/customer/graphql" {
+		t.Fatalf("%s %v", gql, err)
 	}
-	for _, base := range []string{"relative", "ftp://host", "http://user:pass@host", "https://host?", "https://host#", "http://bad host"} {
-		if _, _, err := engineEndpoints(base); err == nil {
+	for _, base := range []string{"relative", "ftp://host", "ws://host", "wss://host", "http://user:pass@host", "https://host?", "https://host#", "http://bad host", "http://host:abc", "http://host:99999", "http://host:0", "http://host:"} {
+		if _, err := engineEndpoints(base); err == nil {
 			t.Fatalf("accepted %s", base)
 		}
 	}
 	mt := newMockTransport()
 	mt.enqueueResponse(map[string]any{"action": "connect", "status": "success"})
-	conn, err := Connect(context.Background(), "http://engine/proxy", "test", WithDialer(&mockDialer{transport: mt}))
+	conn, err := Connect(context.Background(), "http://engine/proxy", "test", withMockTransport(mt))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,17 +269,26 @@ func TestParityGrantCancel(t *testing.T) {
 }
 
 func TestParityHTTPPolicyErrors(t *testing.T) {
-	for status, code := range map[int]string{429: "THREADIFY_ALLOWANCE_EXCEEDED", 503: "THREADIFY_LICENSE_UNAVAILABLE", 401: "THREADIFY_HTTP_ERROR"} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
-		_, err := Connect(context.Background(), server.URL, "fixture-key")
-		var detail *RequestError
-		if !errors.As(err, &detail) || detail.Status != status || detail.Code != code {
-			t.Fatalf("%d: %v", status, err)
+	for _, grpcCode := range []codes.Code{codes.ResourceExhausted, codes.PermissionDenied, codes.Unauthenticated} {
+		url, engine := newGRPCTestEngine(t, "")
+		engine.setResponder(func(_ context.Context, method string, _ map[string]any) (*sdkpb.OperationResponse, error) {
+			if method == "Connect" {
+				return nil, status.Error(grpcCode, "policy rejected: "+grpcCode.String())
+			}
+			return nil, nil
+		})
+		_, err := Connect(context.Background(), url, "fixture-key")
+		if status.Code(errors.Unwrap(err)) != grpcCode {
+			t.Fatalf("gRPC %s: got %v", grpcCode, err)
 		}
+	}
+	for statusCode, code := range map[int]string{429: "THREADIFY_ALLOWANCE_EXCEEDED", 503: "THREADIFY_LICENSE_UNAVAILABLE", 401: "THREADIFY_HTTP_ERROR"} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(statusCode) }))
 		client := newGraphQLClient(server.URL, "fixture-key", time.Second)
-		_, err = client.query(context.Background(), "query { threads { id } }", nil)
-		if !errors.As(err, &detail) || detail.Status != status || detail.Code != code {
-			t.Fatalf("GraphQL %d: %v", status, err)
+		_, err := client.query(context.Background(), "query { threads { id } }", nil)
+		var detail *RequestError
+		if !errors.As(err, &detail) || detail.Status != statusCode || detail.Code != code {
+			t.Fatalf("GraphQL %d: %v", statusCode, err)
 		}
 		server.Close()
 	}

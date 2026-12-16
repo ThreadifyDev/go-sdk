@@ -14,8 +14,6 @@ const (
 	minMaxInFlight          = 1
 	maxMaxInFlight          = 100
 	defaultProcessedMaxSize = 10_000
-	transportWebSocket      = "websocket"
-	transportGRPC           = "grpc"
 )
 
 type StepStatus string
@@ -144,15 +142,15 @@ type ConnectOptions struct {
 	MaxInFlight     int
 	ConnectTimeout  time.Duration
 	RequestTimeout  time.Duration
-	Dialer          Dialer
 	ServiceName     string
-	Transport       string // "websocket" (default) or "grpc"; never falls back automatically.
 	Steps           []StepDefinition
 	StepConcurrency int
 
 	// Derived from the Engine URL passed to Connect.
-	wsURL      string
 	graphqlURL string
+
+	// Internal test hook for in-memory transports.
+	dial dialFunc
 }
 
 func (o *ConnectOptions) withDefaults() ConnectOptions {
@@ -170,23 +168,11 @@ func (o *ConnectOptions) withDefaults() ConnectOptions {
 	if out.RequestTimeout == 0 {
 		out.RequestTimeout = defaultRequestTimeout
 	}
-	if out.Transport == "" {
-		out.Transport = transportWebSocket
-	}
-	if out.Dialer == nil && out.Transport == transportWebSocket {
-		out.Dialer = &GorillaDialer{}
-	}
 	return out
 }
 
 func (o *ConnectOptions) validate() error {
-	if o.Transport != transportWebSocket && o.Transport != transportGRPC {
-		return fmt.Errorf("transport must be websocket or grpc")
-	}
-	if o.Transport == transportGRPC && o.Dialer != nil {
-		return fmt.Errorf("WithDialer cannot be combined with the grpc transport")
-	}
-	if o.wsURL == "" {
+	if o.graphqlURL == "" {
 		return fmt.Errorf("engineURL is required")
 	}
 	if o.MaxInFlight < minMaxInFlight || o.MaxInFlight > maxMaxInFlight {

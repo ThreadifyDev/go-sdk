@@ -89,6 +89,19 @@ func waitTimeout(timeout time.Duration) (time.Duration, error) {
 	}
 	return timeout, nil
 }
+func (c *Connection) cancelWait(msg map[string]any, id string) {
+	if !asBool(msg["await"]) && !asBool(msg[ActionWaitFor]) {
+		return
+	}
+	if canceller, ok := c.transport.(interface{ CancelRequest(string) }); ok {
+		canceller.CancelRequest(id)
+		return
+	}
+	cancelCtx, stop := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer stop()
+	_ = c.sendWithContext(cancelCtx, map[string]any{FieldAction: "cancelWait", "targetRequestId": id})
+}
+
 func (c *Connection) correlatedRequest(ctx context.Context, msg map[string]any, timeout time.Duration) (map[string]any, error) {
 	if err := validateContext(ctx); err != nil {
 		return nil, err
@@ -116,16 +129,8 @@ func (c *Connection) correlatedRequest(ctx context.Context, msg map[string]any, 
 	if err = c.sendWithContext(ctx, envelope); err != nil {
 		return nil, &RequestError{Code: "THREADIFY_CONNECTION_ERROR", Message: err.Error(), RequestID: id, Cause: err}
 	}
-	cancelWait := func() {
-		if !asBool(msg["await"]) && !asBool(msg[ActionWaitFor]) {
-			return
-		}
-		cancelCtx, stop := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		defer stop()
-		_ = c.sendWithContext(cancelCtx, map[string]any{FieldAction: "cancelWait", "targetRequestId": id})
-	}
 	deadlineError := func() error {
-		cancelWait()
+		c.cancelWait(msg, id)
 		code := CodeWaitTimeout
 		if errors.Is(ctx.Err(), context.Canceled) {
 			code = "THREADIFY_WAIT_CANCELLED"
@@ -144,7 +149,7 @@ func (c *Connection) correlatedRequest(ctx context.Context, msg map[string]any, 
 			return nil, deadlineError()
 		}
 		if !time.Now().Before(deadline) {
-			cancelWait()
+			c.cancelWait(msg, id)
 			return nil, &RequestError{Code: CodeWaitTimeout, Message: "Timed out waiting for Engine response", RequestID: id, Cause: context.DeadlineExceeded}
 		}
 		if asString(response[FieldStatus]) != StatusSuccess {
