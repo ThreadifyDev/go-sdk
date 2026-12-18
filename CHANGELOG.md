@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.9.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.8.0...v0.9.0) (2026-12-18)
+
+### Changed (breaking)
+
+* Replaced `StepDefinition{TriggerOnly: true}` with `TriggeredStep{Name, Run, ...}` registered via `WithSteps(...)` for Engine-triggered worker steps.
+
 ## [0.8.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.7.0...v0.8.0) (2026-12-16)
 
 ### Changed (breaking)
