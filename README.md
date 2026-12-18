@@ -229,9 +229,8 @@ call `ctx.triggerStep("send_receipt", { orderId })` to queue it. The SDK runs
 the callback on dispatch and checkpoints `send_receipt` when it succeeds.
 
 ```go
-receipt := threadify.StepDefinition{
-    Name:        "send_receipt",
-    TriggerOnly: true,
+receipt := threadify.TriggeredStep{
+    Name: "send_receipt",
     Run: func(ctx *threadify.TriggeredStepContext) (any, error) {
         orderID, _ := ctx.Input["orderId"].(string)
         if orderID == "" {
@@ -298,7 +297,7 @@ including any proxy prefix) and API key, then these options:
 -   `WithConnectTimeout(time.Duration)`: Set the connection timeout.
 -   `WithMaxInFlight(int)`: Set the maximum number of unacknowledged notifications in flight (1-100, default: 10).
 
--   `WithSteps(...StepDefinition)` registers trigger-only callbacks.
+-   `WithSteps(...TriggeredStep)` registers triggered step callbacks.
 -   `WithStepConcurrency(int)` limits simultaneous runs per connection.
 
 ### Thread Options

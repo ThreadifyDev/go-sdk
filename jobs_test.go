@@ -306,8 +306,7 @@ func TestAppJobLifecycleCheckpointReplayAndOutput(t *testing.T) {
 		OK bool   `json:"ok"`
 	}
 
-	fulfill := StepDefinition{
-		TriggerOnly: true,
+	fulfill := TriggeredStep{
 		Name:        "fulfill_paid_order",
 		Description: "Reserve stock and dispatch",
 		Version:     "3",
@@ -462,16 +461,14 @@ func TestAppJobNonRetryableErrorAndGracefulShutdownRelease(t *testing.T) {
 	slowStarted := make(chan struct{})
 	var slowCanceled atomic.Bool
 
-	nonRetryJob := StepDefinition{
-		TriggerOnly: true,
-		Name:        "out_of_stock",
+	nonRetryJob := TriggeredStep{
+		Name: "out_of_stock",
 		Run: func(_ *TriggeredStepContext) (any, error) {
 			return nil, NewNonRetryableError("Out of stock")
 		},
 	}
-	slowJob := StepDefinition{
-		TriggerOnly: true,
-		Name:        "slow_worker",
+	slowJob := TriggeredStep{
+		Name: "slow_worker",
 		Run: func(ctx *TriggeredStepContext) (any, error) {
 			close(slowStarted)
 			select {
@@ -550,9 +547,8 @@ func TestAppJobHeartbeatLeaseLostCancelsRun(t *testing.T) {
 	})
 
 	stepErrCh := make(chan error, 1)
-	hbJob := StepDefinition{
-		TriggerOnly: true,
-		Name:        "hb_job",
+	hbJob := TriggeredStep{
+		Name: "hb_job",
 		Run: func(ctx *TriggeredStepContext) (any, error) {
 			<-ctx.Context().Done()
 			_, err := ctx.Step("after_loss", func(_ context.Context) (any, error) {
@@ -599,19 +595,15 @@ func TestAppJobHeartbeatLeaseLostCancelsRun(t *testing.T) {
 }
 
 func TestAppJobValidationConflictsAndConcurrencyLimit(t *testing.T) {
-	if _, err := compileJob(&StepDefinition{Name: "no_flag", Run: func(*TriggeredStepContext) (any, error) { return nil, nil }}); err == nil {
-		t.Fatal("expected TriggerOnly validation")
-	}
-
-	if _, err := Connect(context.Background(), "https://engine.test", "k", WithSteps(StepDefinition{TriggerOnly: true, Run: func(*TriggeredStepContext) (any, error) { return nil, nil }})); err == nil {
+	if _, err := Connect(context.Background(), "https://engine.test", "k", WithSteps(TriggeredStep{Run: func(*TriggeredStepContext) (any, error) { return nil, nil }})); err == nil {
 		t.Fatal("expected error for empty job name")
 	}
-	if _, err := Connect(context.Background(), "https://engine.test", "k", WithSteps(StepDefinition{TriggerOnly: true, Name: "no_run"})); err == nil {
+	if _, err := Connect(context.Background(), "https://engine.test", "k", WithSteps(TriggeredStep{Name: "no_run"})); err == nil {
 		t.Fatal("expected error for nil Run")
 	}
 
-	j1 := StepDefinition{TriggerOnly: true, Name: "dup_job", Run: func(*TriggeredStepContext) (any, error) { return nil, nil }}
-	j2 := StepDefinition{TriggerOnly: true, Name: "dup_job", Run: func(*TriggeredStepContext) (any, error) { return nil, nil }}
+	j1 := TriggeredStep{Name: "dup_job", Run: func(*TriggeredStepContext) (any, error) { return nil, nil }}
+	j2 := TriggeredStep{Name: "dup_job", Run: func(*TriggeredStepContext) (any, error) { return nil, nil }}
 	if _, err := Connect(context.Background(), "https://engine.test", "k", WithSteps(j1, j2)); err == nil || !strings.Contains(err.Error(), "duplicate step name") {
 		t.Fatalf("expected duplicate step name error, got %v", err)
 	}
@@ -653,9 +645,8 @@ func TestAppJobValidationConflictsAndConcurrencyLimit(t *testing.T) {
 		}
 	})
 
-	oneJob := StepDefinition{
-		TriggerOnly: true,
-		Name:        "one_at_a_time",
+	oneJob := TriggeredStep{
+		Name: "one_at_a_time",
 		Run: func(_ *TriggeredStepContext) (any, error) {
 			select {
 			case <-started:
@@ -670,7 +661,7 @@ func TestAppJobValidationConflictsAndConcurrencyLimit(t *testing.T) {
 		EngineURL:       eng.url,
 		APIKey:          "k",
 		ServiceName:     "svc",
-		Steps:           []StepDefinition{oneJob},
+		Steps:           []TriggeredStep{oneJob},
 		StepConcurrency: 1,
 	})
 	conn, err := factory.Connect(context.Background())

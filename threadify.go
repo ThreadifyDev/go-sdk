@@ -56,8 +56,8 @@ func withDialer(fn dialFunc) Option {
 	}
 }
 
-// WithSteps registers trigger-only steps on the connection.
-func WithSteps(steps ...StepDefinition) Option {
+// WithSteps registers triggered steps on the connection.
+func WithSteps(steps ...TriggeredStep) Option {
 	return func(o *ConnectOptions) {
 		o.Steps = append(o.Steps, steps...)
 	}
@@ -181,7 +181,7 @@ type Config struct {
 	ServiceName     string
 	Debug           bool
 	RequestTimeout  time.Duration
-	Steps           []StepDefinition
+	Steps           []TriggeredStep
 	StepConcurrency int
 }
 

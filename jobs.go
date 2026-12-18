@@ -92,10 +92,9 @@ type StepRetryOptions struct {
 	Backoff  time.Duration
 }
 
-// StepDefinition registers a named callback with WithSteps. Only an Engine
+// TriggeredStep registers a named callback with WithSteps. Only an Engine
 // dispatch executes it. The callback result must be JSON serializable.
-type StepDefinition struct {
-	TriggerOnly bool
+type TriggeredStep struct {
 	Name        string
 	Description string
 	Version     string
@@ -116,10 +115,7 @@ type compiledJob struct {
 	run            func(ctx *TriggeredStepContext) (any, error)
 }
 
-func compileJob(j *StepDefinition) (*compiledJob, error) {
-	if !j.TriggerOnly {
-		return nil, errors.New("step definition requires TriggerOnly: true")
-	}
+func compileJob(j *TriggeredStep) (*compiledJob, error) {
 	trimmed := strings.TrimSpace(j.Name)
 	if trimmed == "" {
 		return nil, fmt.Errorf("step name must be non-empty")
@@ -580,7 +576,7 @@ func (r *appJobRunner) hasJobs() bool {
 	return len(r.jobs) > 0
 }
 
-func (r *appJobRunner) register(ctx context.Context, jobs []StepDefinition, concurrency int) ([]string, error) {
+func (r *appJobRunner) register(ctx context.Context, jobs []TriggeredStep, concurrency int) ([]string, error) {
 	concurrency, err := normalizeStepConcurrency(concurrency)
 	if err != nil {
 		return nil, err
@@ -646,7 +642,7 @@ func extractRegisteredJobNames(resp map[string]any) []string {
 	return names
 }
 
-func validateAppJobOptions(jobs []StepDefinition, concurrency int) error {
+func validateAppJobOptions(jobs []TriggeredStep, concurrency int) error {
 	if concurrency < minStepConcurrency || concurrency > maxStepConcurrency {
 		return fmt.Errorf("stepConcurrency must be between %d and %d", minStepConcurrency, maxStepConcurrency)
 	}
@@ -654,7 +650,7 @@ func validateAppJobOptions(jobs []StepDefinition, concurrency int) error {
 	return err
 }
 
-func buildAppJobSpecs(jobs []StepDefinition) (byName map[string]*compiledJob, specs []map[string]any, err error) {
+func buildAppJobSpecs(jobs []TriggeredStep) (byName map[string]*compiledJob, specs []map[string]any, err error) {
 	byName = make(map[string]*compiledJob, len(jobs))
 	specs = make([]map[string]any, 0, len(jobs))
 	for i := range jobs {

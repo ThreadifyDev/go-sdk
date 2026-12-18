@@ -143,7 +143,7 @@ type ConnectOptions struct {
 	ConnectTimeout  time.Duration
 	RequestTimeout  time.Duration
 	ServiceName     string
-	Steps           []StepDefinition
+	Steps           []TriggeredStep
 	StepConcurrency int
 
 	// Derived from the Engine URL passed to Connect.
