@@ -107,7 +107,7 @@ func (g *GraphQLClient) restGet(ctx context.Context, path string, query url.Valu
 	if encoded := query.Encode(); encoded != "" {
 		endpoint += "?" + encoded
 	}
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("create profile API request: %w", err)
 	}
