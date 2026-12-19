@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.9.0...v0.10.0) (2026-12-19)
+
+### Added
+
+* Added `Connection.GetProfile`, `Connection.GetProfileSection`, and `Connection.ListProfileEntities` (plus `DataRetriever` methods and typed `ProfileDataResponse`, `ProfileSectionResponse`, and `ProfileEntitiesExportResponse` models) for reading sectioned Entity Profile data and incremental ETL exports over `/v1/profiles`.
+
 ## [0.9.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.8.0...v0.9.0) (2026-12-18)
 
 ### Changed (breaking)
