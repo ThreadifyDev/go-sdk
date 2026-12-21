@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ type StepContext struct {
 	invocationID                 string
 	started, finished            time.Time
 	context                      map[string]string
+	privateKeys                  map[string]struct{}
 	metadata                     map[string]any
 	subSteps                     []map[string]any
 	err                          error
@@ -67,14 +69,60 @@ func (s *StepContext) mark(status string, details []any) {
 	}
 }
 
-// AddContext merges fields for rules and metrics. Values are sent as strings.
-func (s *StepContext) AddContext(data map[string]any) {
+// AddContext merges fields for rules and metrics. Pass true to mark keys private (tokenized by the Engine before storage).
+func (s *StepContext) AddContext(data map[string]any, isPrivate ...bool) {
 	fields := mapStringValues(data)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.closed {
-		maps.Copy(s.context, fields)
+	if s.closed || s.err != nil {
+		return
 	}
+	if len(isPrivate) > 1 {
+		s.err = fmt.Errorf("expected at most one private flag")
+		return
+	}
+	priv := len(isPrivate) == 1 && isPrivate[0]
+	for k, v := range fields {
+		s.context[k] = v
+		if priv {
+			if s.privateKeys == nil {
+				s.privateKeys = make(map[string]struct{}, len(fields))
+			}
+			s.privateKeys[k] = struct{}{}
+		} else {
+			delete(s.privateKeys, k)
+		}
+	}
+}
+
+// AddPrivateContext merges fields and marks their keys private for Engine tokenization.
+func (s *StepContext) AddPrivateContext(data map[string]any) { s.AddContext(data, true) }
+
+func (s *StepContext) mergedMetadata() map[string]any {
+	pks := s.privateKeyList()
+	if len(s.metadata) == 0 && len(pks) == 0 {
+		return nil
+	}
+	meta := maps.Clone(s.metadata)
+	if meta == nil {
+		meta = make(map[string]any, 1)
+	}
+	if len(pks) > 0 {
+		meta["privateKeys"] = pks
+	}
+	return meta
+}
+
+func (s *StepContext) privateKeyList() []string {
+	if len(s.privateKeys) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(s.privateKeys))
+	for k := range s.privateKeys {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // IdempotencyKey overrides the parent's automatic deduplication key.
@@ -182,6 +230,9 @@ func (s *StepContext) recordChild(name string, child *StepContext) {
 	payload := map[string]any{"duration": child.finished.Sub(child.started).Milliseconds()}
 	if len(child.context) > 0 {
 		payload[FieldContext] = child.context
+	}
+	if pks := child.privateKeyList(); len(pks) > 0 {
+		payload["privateKeys"] = pks
 	}
 	if text := asString(child.metadata[FieldMessage]); text != "" {
 		payload[FieldMessage] = text

@@ -301,8 +301,9 @@ type TriggeredStepContext struct {
 // These methods share the immediate step outcome and context semantics.
 func (jc *TriggeredStepContext) Success(messageOrData ...any)   { jc.scope.Success(messageOrData...) }
 func (jc *TriggeredStepContext) Failed(messageOrData ...any)    { jc.scope.Failed(messageOrData...) }
-func (jc *TriggeredStepContext) Error(messageOrData ...any)     { jc.scope.Error(messageOrData...) }
-func (jc *TriggeredStepContext) AddContext(data map[string]any) { jc.scope.AddContext(data) }
+func (jc *TriggeredStepContext) Error(messageOrData ...any)                    { jc.scope.Error(messageOrData...) }
+func (jc *TriggeredStepContext) AddContext(data map[string]any, priv ...bool) { jc.scope.AddContext(data, priv...) }
+func (jc *TriggeredStepContext) AddPrivateContext(data map[string]any)        { jc.scope.AddContext(data, true) }
 
 // Context returns a context.Context that is canceled when the worker loses its
 // lease for this run or begins shutting down.
@@ -857,9 +858,12 @@ func (r *appJobRunner) executeRun(runCtx context.Context, def *compiledJob, msg 
 	// can be retried without executing the callback again.
 	output, runErr := jc.Step(def.name, func(context.Context) (any, error) {
 		return runTriggeredStep(def, jc)
-	}, CheckpointOptions{Context: func(any) (map[string]any, error) {
-		return triggeredStepContextFields(jc.scope), nil
-	}})
+	}, CheckpointOptions{
+		Context: func(any) (map[string]any, error) {
+			return triggeredStepContextFields(jc.scope), nil
+		},
+		PrivateKeys: jc.scope.privateKeyList(),
+	})
 	if runErr != nil {
 		if entry.isLeaseLost() || isLeaseLostErr(runErr) {
 			entry.markLeaseLost()

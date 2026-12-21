@@ -571,3 +571,21 @@ func TestScopedStepReservesGrantBeforeCallback(t *testing.T) {
 		}
 	}
 }
+
+func TestAddContextPrivateMarksPrivateKeysInMetadata(t *testing.T) {
+	conn, et := connectEngine(t, acceptedStep)
+	thread := newThreadInstance(conn, "id", "", "", "", nil)
+	err := thread.Step("charge").Run(context.Background(), func(sc *StepContext) error {
+		sc.AddContext(map[string]any{"ssn": "123-45-6789", "temp": "x"}, true)
+		sc.AddContext(map[string]any{"temp": "public", "amount": 10})
+		sc.Success("paid")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := asMap(et.last()[FieldMetadata])
+	if meta["message"] != "paid" || !reflect.DeepEqual(meta["privateKeys"], []string{"ssn"}) {
+		t.Fatalf("unexpected metadata: %#v", meta)
+	}
+}

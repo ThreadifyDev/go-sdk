@@ -73,8 +73,8 @@ func (s *Step) buildEvent(sc *StepContext, timeout time.Duration) map[string]any
 	} else {
 		event[FieldThreadID] = s.threadID
 	}
-	if len(sc.metadata) > 0 {
-		event[FieldMetadata] = sc.metadata
+	if meta := sc.mergedMetadata(); len(meta) > 0 {
+		event[FieldMetadata] = meta
 	}
 	if len(sc.subSteps) > 0 {
 		event[FieldSubSteps] = sc.subSteps

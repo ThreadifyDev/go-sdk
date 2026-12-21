@@ -32,7 +32,7 @@ const (
 var grpcMethods = map[string]string{
 	"connect": grpcMethodConnect, "closeConnection": "CloseConnection", "heartbeat": "Heartbeat",
 	"renewBrowserToken": "RenewBrowserToken", "thread": "StartThread", "startThread": "StartThread",
-	"recordThreadEvent": "RecordThreadEvent", "can": "Can", "waitFor": "WaitFor", "addRefs": "AddRefs",
+	ActionRecordThreadEvent: "RecordThreadEvent", "can": "Can", "waitFor": "WaitFor", "addRefs": "AddRefs",
 	"closeThread": "CloseThread", "threadEnd": "CloseThread", "inviteParty": "InviteParty", "joinThread": "JoinThread",
 	"subscribe": "Subscribe", "unsubscribe": "Unsubscribe", "ack_notification": "AcknowledgeNotification",
 	"register_jobs": "RegisterJobs", "job_heartbeat": "JobHeartbeat", "job_step_load": "JobStepLoad",
