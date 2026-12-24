@@ -257,3 +257,47 @@ func TestThreadInstance_WaitForNotification_CompareAndDeletePreservesReplacement
 		t.Fatal("replacement waiter did not receive notification")
 	}
 }
+
+func TestThreadInstance_AttachRulebook(t *testing.T) {
+	conn, mt := newTestConnection(t)
+	defer func() { _ = conn.Close() }()
+
+	mt.enqueueResponse(map[string]any{
+		"action":          ActionAttachRulebook,
+		"status":          StatusSuccess,
+		"threadId":        "thread-eu-1",
+		"rulebookId":      "rb-gdpr",
+		"rulebookName":    "eu-gdpr",
+		"rulebookVersion": float64(2),
+		"attachedRulebooks": []any{
+			map[string]any{
+				"rulebookId":          "rb-gdpr",
+				"rulebookName":        "eu-gdpr",
+				"rulebookVersion":     float64(2),
+				"isPrimary":           true,
+				"stage":               "midflight",
+				"attachedAtStepIndex": float64(1),
+				"reason":              "Billing country is DE",
+				"attachedAt":          "2026-12-24T00:00:00Z",
+			},
+		},
+	})
+
+	thread := &ThreadInstance{ThreadID: "thread-eu-1", conn: conn}
+	res, err := thread.AttachRulebook(context.Background(), "eu-gdpr:2", "Billing country is DE")
+	if err != nil {
+		t.Fatalf("AttachRulebook() error: %v", err)
+	}
+	if res.RulebookName != "eu-gdpr" || res.RulebookVersion != 2 {
+		t.Fatalf("unexpected AttachRulebook response: %+v", res)
+	}
+	if thread.RulebookName != "eu-gdpr" || len(thread.AttachedRulebooks) != 1 {
+		t.Fatalf("expected thread rulebook state updated, got %q / %d", thread.RulebookName, len(thread.AttachedRulebooks))
+	}
+
+	sent := mt.getSent()
+	msg := sent[len(sent)-1]
+	if msg["action"] != ActionAttachRulebook || msg["rulebookName"] != "eu-gdpr:2" || msg["reason"] != "Billing country is DE" {
+		t.Fatalf("unexpected sent payload: %+v", msg)
+	}
+}

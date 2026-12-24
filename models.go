@@ -49,6 +49,7 @@ const (
 	ActionRecordThreadEvent = "recordThreadEvent"
 	ActionInviteParty       = "inviteParty"
 	ActionAddRefs           = "addRefs"
+	ActionAttachRulebook    = "attachRulebook"
 	ActionLinkThread        = "linkThread"
 	ActionThreadEnd         = "threadEnd"
 	ActionCloseThread       = "closeThread"
@@ -245,6 +246,30 @@ type ThreadEndResponse struct {
 	Status   string `json:"status"`
 	EndedAt  string `json:"endedAt"`
 	Message  string `json:"message"`
+}
+
+type ThreadRulebookAttachment struct {
+	RulebookID          string `json:"rulebookId,omitempty"`
+	RulebookName        string `json:"rulebookName"`
+	RulebookVersion     int    `json:"rulebookVersion"`
+	IsPrimary           bool   `json:"isPrimary,omitempty"`
+	Stage               string `json:"stage"`
+	AttachedAtStep      string `json:"attachedAtStep,omitempty"`
+	AttachedAtStepIndex int    `json:"attachedAtStepIndex"`
+	AttachedBy          string `json:"attachedBy,omitempty"`
+	Reason              string `json:"reason,omitempty"`
+	AttachedAt          string `json:"attachedAt"`
+}
+
+type AttachRulebookResponse struct {
+	ThreadID          string                     `json:"threadId"`
+	RulebookID        string                     `json:"rulebookId,omitempty"`
+	RulebookName      string                     `json:"rulebookName"`
+	RulebookVersion   int                        `json:"rulebookVersion"`
+	AlreadyAttached   bool                       `json:"alreadyAttached,omitempty"`
+	Attachment        *ThreadRulebookAttachment  `json:"attachment,omitempty"`
+	AttachedRulebooks []ThreadRulebookAttachment `json:"attachedRulebooks,omitempty"`
+	Message           string                     `json:"message,omitempty"`
 }
 
 type WaitOptions struct {

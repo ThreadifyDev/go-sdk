@@ -21,8 +21,9 @@ type ThreadInstance struct {
 	RulebookID      string
 	Role            string
 	AccessLevel     string
-	Refs            map[string]string
-	Tags            []string // Tags applied at thread creation (immutable)
+	Refs              map[string]string
+	Tags              []string // Tags applied at thread creation (immutable)
+	AttachedRulebooks []ThreadRulebookAttachment
 
 	pendingWaits     sync.Map
 	invocationGrants sync.Map
@@ -219,6 +220,54 @@ func (t *ThreadInstance) AddRefs(ctx context.Context, refs map[string]string) er
 	}
 
 	return nil
+}
+
+// AttachRulebook attaches a published rulebook ("name", "name:version", or "name@version")
+// to an active thread mid-flight. Idempotent if already attached at a compatible version.
+func (t *ThreadInstance) AttachRulebook(ctx context.Context, rulebook string, reason ...string) (*AttachRulebookResponse, error) {
+	if t == nil {
+		return nil, fmt.Errorf("ThreadInstance is nil")
+	}
+	if err := requireNonEmpty("rulebook", rulebook); err != nil {
+		return nil, err
+	}
+	msg := map[string]any{
+		FieldAction:       ActionAttachRulebook,
+		FieldThreadID:     t.ThreadID,
+		FieldRulebookName: strings.TrimSpace(rulebook),
+	}
+	if len(reason) > 0 && strings.TrimSpace(reason[0]) != "" {
+		msg[FieldReason] = strings.TrimSpace(reason[0])
+	}
+	resp, err := t.conn.request(ctx, msg, func(m map[string]any) bool {
+		return asString(m[FieldAction]) == ActionAttachRulebook
+	})
+	if err != nil {
+		return nil, fmt.Errorf("attach rulebook: %w", err)
+	}
+	if asString(resp[FieldStatus]) != StatusSuccess {
+		return nil, fmt.Errorf("%s", firstNonEmpty(asString(resp[FieldMessage]), "failed to attach rulebook"))
+	}
+	return t.decodeAttachRulebookResponse(resp), nil
+}
+
+func (t *ThreadInstance) decodeAttachRulebookResponse(resp map[string]any) *AttachRulebookResponse {
+	var out AttachRulebookResponse
+	if raw, err := json.Marshal(resp); err == nil {
+		_ = json.Unmarshal(raw, &out)
+	}
+	if out.ThreadID == "" {
+		out.ThreadID = t.ThreadID
+	}
+	if t.RulebookName == "" && out.RulebookName != "" {
+		t.RulebookID = out.RulebookID
+		t.RulebookName = out.RulebookName
+		t.RulebookVersion = out.RulebookVersion
+	}
+	if len(out.AttachedRulebooks) > 0 {
+		t.AttachedRulebooks = out.AttachedRulebooks
+	}
+	return &out
 }
 
 var uuidRegex = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
