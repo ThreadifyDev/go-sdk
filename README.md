@@ -107,8 +107,10 @@ Existing threads return their stored rulebook and pinned version, label, refs, a
 tags. Omitting the rulebook on resume is expected. Repeating the same rulebook is
 allowed and keeps the pinned version; a conflicting rulebook returns an error.
 Creation options do not overwrite existing metadata; use `AddRefs` for reference
-updates. `ThreadInstance` exposes `ThreadKey`, `Label`, `RulebookName`,
-`RulebookVersion`, `RulebookID`, `Refs`, and `Tags` from the response.
+updates and `AttachRulebook(ctx, "eu-gdpr", "Billing country is DE")` to layer an
+additional published rulebook mid-flight. `ThreadInstance` exposes `ThreadKey`,
+`Label`, `RulebookName`, `RulebookVersion`, `RulebookID`, `AttachedRulebooks`,
+`Refs`, and `Tags` from the response.
 
 An unknown key with no options creates a free-form thread. Initialize rulebook-bound
 sessions before workers or exporters report their first steps. Closed threads
