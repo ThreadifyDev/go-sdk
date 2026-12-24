@@ -874,6 +874,74 @@ func (x *AddRefsRequest) GetRefs() map[string]string {
 	return nil
 }
 
+type AttachRulebookRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	ThreadId      string                 `protobuf:"bytes,2,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
+	RulebookName  string                 `protobuf:"bytes,3,opt,name=rulebook_name,json=rulebookName,proto3" json:"rulebook_name,omitempty"`
+	Reason        string                 `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AttachRulebookRequest) Reset() {
+	*x = AttachRulebookRequest{}
+	mi := &file_threadify_v1_sdk_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttachRulebookRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttachRulebookRequest) ProtoMessage() {}
+
+func (x *AttachRulebookRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_threadify_v1_sdk_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttachRulebookRequest.ProtoReflect.Descriptor instead.
+func (*AttachRulebookRequest) Descriptor() ([]byte, []int) {
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AttachRulebookRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *AttachRulebookRequest) GetThreadId() string {
+	if x != nil {
+		return x.ThreadId
+	}
+	return ""
+}
+
+func (x *AttachRulebookRequest) GetRulebookName() string {
+	if x != nil {
+		return x.RulebookName
+	}
+	return ""
+}
+
+func (x *AttachRulebookRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 type CloseThreadRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -886,7 +954,7 @@ type CloseThreadRequest struct {
 
 func (x *CloseThreadRequest) Reset() {
 	*x = CloseThreadRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[10]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -898,7 +966,7 @@ func (x *CloseThreadRequest) String() string {
 func (*CloseThreadRequest) ProtoMessage() {}
 
 func (x *CloseThreadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[10]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -911,7 +979,7 @@ func (x *CloseThreadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseThreadRequest.ProtoReflect.Descriptor instead.
 func (*CloseThreadRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{10}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *CloseThreadRequest) GetRequestId() string {
@@ -955,7 +1023,7 @@ type InvitePartyRequest struct {
 
 func (x *InvitePartyRequest) Reset() {
 	*x = InvitePartyRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[11]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -967,7 +1035,7 @@ func (x *InvitePartyRequest) String() string {
 func (*InvitePartyRequest) ProtoMessage() {}
 
 func (x *InvitePartyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[11]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -980,7 +1048,7 @@ func (x *InvitePartyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvitePartyRequest.ProtoReflect.Descriptor instead.
 func (*InvitePartyRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{11}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *InvitePartyRequest) GetRequestId() string {
@@ -1030,7 +1098,7 @@ type JoinThreadRequest struct {
 
 func (x *JoinThreadRequest) Reset() {
 	*x = JoinThreadRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[12]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1042,7 +1110,7 @@ func (x *JoinThreadRequest) String() string {
 func (*JoinThreadRequest) ProtoMessage() {}
 
 func (x *JoinThreadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[12]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1055,7 +1123,7 @@ func (x *JoinThreadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JoinThreadRequest.ProtoReflect.Descriptor instead.
 func (*JoinThreadRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{12}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *JoinThreadRequest) GetRequestId() string {
@@ -1097,7 +1165,7 @@ type SubscribeRequest struct {
 
 func (x *SubscribeRequest) Reset() {
 	*x = SubscribeRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[13]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1109,7 +1177,7 @@ func (x *SubscribeRequest) String() string {
 func (*SubscribeRequest) ProtoMessage() {}
 
 func (x *SubscribeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[13]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1122,7 +1190,7 @@ func (x *SubscribeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeRequest.ProtoReflect.Descriptor instead.
 func (*SubscribeRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{13}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SubscribeRequest) GetRequestId() string {
@@ -1159,7 +1227,7 @@ type AcknowledgeNotificationRequest struct {
 
 func (x *AcknowledgeNotificationRequest) Reset() {
 	*x = AcknowledgeNotificationRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[14]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1171,7 +1239,7 @@ func (x *AcknowledgeNotificationRequest) String() string {
 func (*AcknowledgeNotificationRequest) ProtoMessage() {}
 
 func (x *AcknowledgeNotificationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[14]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1184,7 +1252,7 @@ func (x *AcknowledgeNotificationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcknowledgeNotificationRequest.ProtoReflect.Descriptor instead.
 func (*AcknowledgeNotificationRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{14}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AcknowledgeNotificationRequest) GetRequestId() string {
@@ -1237,7 +1305,7 @@ type AppJobSpec struct {
 
 func (x *AppJobSpec) Reset() {
 	*x = AppJobSpec{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[15]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1249,7 +1317,7 @@ func (x *AppJobSpec) String() string {
 func (*AppJobSpec) ProtoMessage() {}
 
 func (x *AppJobSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[15]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1262,7 +1330,7 @@ func (x *AppJobSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppJobSpec.ProtoReflect.Descriptor instead.
 func (*AppJobSpec) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{15}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *AppJobSpec) GetName() string {
@@ -1326,7 +1394,7 @@ type RegisterJobsRequest struct {
 
 func (x *RegisterJobsRequest) Reset() {
 	*x = RegisterJobsRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[16]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1338,7 +1406,7 @@ func (x *RegisterJobsRequest) String() string {
 func (*RegisterJobsRequest) ProtoMessage() {}
 
 func (x *RegisterJobsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[16]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1351,7 +1419,7 @@ func (x *RegisterJobsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterJobsRequest.ProtoReflect.Descriptor instead.
 func (*RegisterJobsRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{16}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RegisterJobsRequest) GetRequestId() string {
@@ -1393,7 +1461,7 @@ type JobLeaseRequest struct {
 
 func (x *JobLeaseRequest) Reset() {
 	*x = JobLeaseRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[17]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1405,7 +1473,7 @@ func (x *JobLeaseRequest) String() string {
 func (*JobLeaseRequest) ProtoMessage() {}
 
 func (x *JobLeaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[17]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1418,7 +1486,7 @@ func (x *JobLeaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobLeaseRequest.ProtoReflect.Descriptor instead.
 func (*JobLeaseRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{17}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *JobLeaseRequest) GetRequestId() string {
@@ -1455,7 +1523,7 @@ type JobStepRequest struct {
 
 func (x *JobStepRequest) Reset() {
 	*x = JobStepRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[18]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1467,7 +1535,7 @@ func (x *JobStepRequest) String() string {
 func (*JobStepRequest) ProtoMessage() {}
 
 func (x *JobStepRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[18]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1480,7 +1548,7 @@ func (x *JobStepRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobStepRequest.ProtoReflect.Descriptor instead.
 func (*JobStepRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{18}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *JobStepRequest) GetRequestId() string {
@@ -1537,7 +1605,7 @@ type JobStepSaveRequest struct {
 
 func (x *JobStepSaveRequest) Reset() {
 	*x = JobStepSaveRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[19]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1549,7 +1617,7 @@ func (x *JobStepSaveRequest) String() string {
 func (*JobStepSaveRequest) ProtoMessage() {}
 
 func (x *JobStepSaveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[19]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1562,7 +1630,7 @@ func (x *JobStepSaveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobStepSaveRequest.ProtoReflect.Descriptor instead.
 func (*JobStepSaveRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{19}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *JobStepSaveRequest) GetRequestId() string {
@@ -1654,7 +1722,7 @@ type JobCompleteRequest struct {
 
 func (x *JobCompleteRequest) Reset() {
 	*x = JobCompleteRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[20]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1666,7 +1734,7 @@ func (x *JobCompleteRequest) String() string {
 func (*JobCompleteRequest) ProtoMessage() {}
 
 func (x *JobCompleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[20]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1679,7 +1747,7 @@ func (x *JobCompleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobCompleteRequest.ProtoReflect.Descriptor instead.
 func (*JobCompleteRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{20}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *JobCompleteRequest) GetRequestId() string {
@@ -1723,7 +1791,7 @@ type JobFailRequest struct {
 
 func (x *JobFailRequest) Reset() {
 	*x = JobFailRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[21]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1735,7 +1803,7 @@ func (x *JobFailRequest) String() string {
 func (*JobFailRequest) ProtoMessage() {}
 
 func (x *JobFailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[21]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1748,7 +1816,7 @@ func (x *JobFailRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobFailRequest.ProtoReflect.Descriptor instead.
 func (*JobFailRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{21}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *JobFailRequest) GetRequestId() string {
@@ -1798,7 +1866,7 @@ type JobReleaseRequest struct {
 
 func (x *JobReleaseRequest) Reset() {
 	*x = JobReleaseRequest{}
-	mi := &file_threadify_v1_sdk_proto_msgTypes[22]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1810,7 +1878,7 @@ func (x *JobReleaseRequest) String() string {
 func (*JobReleaseRequest) ProtoMessage() {}
 
 func (x *JobReleaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_threadify_v1_sdk_proto_msgTypes[22]
+	mi := &file_threadify_v1_sdk_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1823,7 +1891,7 @@ func (x *JobReleaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobReleaseRequest.ProtoReflect.Descriptor instead.
 func (*JobReleaseRequest) Descriptor() ([]byte, []int) {
-	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{22}
+	return file_threadify_v1_sdk_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *JobReleaseRequest) GetRequestId() string {
@@ -1960,7 +2028,13 @@ const file_threadify_v1_sdk_proto_rawDesc = "" +
 	"\x04refs\x18\x03 \x03(\v2&.threadify.v1.AddRefsRequest.RefsEntryR\x04refs\x1a7\n" +
 	"\tRefsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x80\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x90\x01\n" +
+	"\x15AttachRulebookRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1b\n" +
+	"\tthread_id\x18\x02 \x01(\tR\bthreadId\x12#\n" +
+	"\rrulebook_name\x18\x03 \x01(\tR\frulebookName\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"\x80\x01\n" +
 	"\x12CloseThreadRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1b\n" +
@@ -2065,7 +2139,7 @@ const file_threadify_v1_sdk_proto_rawDesc = "" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x1f\n" +
 	"\vlease_token\x18\x03 \x01(\tR\n" +
 	"leaseToken\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason2\xcc\x0e\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason2\xa4\x0f\n" +
 	"\x10ThreadifyService\x12H\n" +
 	"\aConnect\x12\x1c.threadify.v1.ConnectRequest\x1a\x1f.threadify.v1.OperationResponse\x12N\n" +
 	"\x0fCloseConnection\x12\x1a.threadify.v1.EmptyRequest\x1a\x1f.threadify.v1.OperationResponse\x12H\n" +
@@ -2075,7 +2149,8 @@ const file_threadify_v1_sdk_proto_rawDesc = "" +
 	"\x11RecordThreadEvent\x12&.threadify.v1.RecordThreadEventRequest\x1a\x1f.threadify.v1.OperationResponse\x12A\n" +
 	"\x03Can\x12\x19.threadify.v1.WaitRequest\x1a\x1f.threadify.v1.OperationResponse\x12E\n" +
 	"\aWaitFor\x12\x19.threadify.v1.WaitRequest\x1a\x1f.threadify.v1.OperationResponse\x12H\n" +
-	"\aAddRefs\x12\x1c.threadify.v1.AddRefsRequest\x1a\x1f.threadify.v1.OperationResponse\x12P\n" +
+	"\aAddRefs\x12\x1c.threadify.v1.AddRefsRequest\x1a\x1f.threadify.v1.OperationResponse\x12V\n" +
+	"\x0eAttachRulebook\x12#.threadify.v1.AttachRulebookRequest\x1a\x1f.threadify.v1.OperationResponse\x12P\n" +
 	"\vCloseThread\x12 .threadify.v1.CloseThreadRequest\x1a\x1f.threadify.v1.OperationResponse\x12P\n" +
 	"\vInviteParty\x12 .threadify.v1.InvitePartyRequest\x1a\x1f.threadify.v1.OperationResponse\x12N\n" +
 	"\n" +
@@ -2105,7 +2180,7 @@ func file_threadify_v1_sdk_proto_rawDescGZIP() []byte {
 	return file_threadify_v1_sdk_proto_rawDescData
 }
 
-var file_threadify_v1_sdk_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_threadify_v1_sdk_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_threadify_v1_sdk_proto_goTypes = []any{
 	(*OperationResponse)(nil),              // 0: threadify.v1.OperationResponse
 	(*EmptyRequest)(nil),                   // 1: threadify.v1.EmptyRequest
@@ -2117,46 +2192,47 @@ var file_threadify_v1_sdk_proto_goTypes = []any{
 	(*RecordThreadEventRequest)(nil),       // 7: threadify.v1.RecordThreadEventRequest
 	(*WaitRequest)(nil),                    // 8: threadify.v1.WaitRequest
 	(*AddRefsRequest)(nil),                 // 9: threadify.v1.AddRefsRequest
-	(*CloseThreadRequest)(nil),             // 10: threadify.v1.CloseThreadRequest
-	(*InvitePartyRequest)(nil),             // 11: threadify.v1.InvitePartyRequest
-	(*JoinThreadRequest)(nil),              // 12: threadify.v1.JoinThreadRequest
-	(*SubscribeRequest)(nil),               // 13: threadify.v1.SubscribeRequest
-	(*AcknowledgeNotificationRequest)(nil), // 14: threadify.v1.AcknowledgeNotificationRequest
-	(*AppJobSpec)(nil),                     // 15: threadify.v1.AppJobSpec
-	(*RegisterJobsRequest)(nil),            // 16: threadify.v1.RegisterJobsRequest
-	(*JobLeaseRequest)(nil),                // 17: threadify.v1.JobLeaseRequest
-	(*JobStepRequest)(nil),                 // 18: threadify.v1.JobStepRequest
-	(*JobStepSaveRequest)(nil),             // 19: threadify.v1.JobStepSaveRequest
-	(*JobCompleteRequest)(nil),             // 20: threadify.v1.JobCompleteRequest
-	(*JobFailRequest)(nil),                 // 21: threadify.v1.JobFailRequest
-	(*JobReleaseRequest)(nil),              // 22: threadify.v1.JobReleaseRequest
-	nil,                                    // 23: threadify.v1.StartThreadRequest.RefsEntry
-	nil,                                    // 24: threadify.v1.ThreadOptions.RefsEntry
-	nil,                                    // 25: threadify.v1.RecordThreadEventRequest.ContextEntry
-	nil,                                    // 26: threadify.v1.RecordThreadEventRequest.RefsEntry
-	nil,                                    // 27: threadify.v1.AddRefsRequest.RefsEntry
-	nil,                                    // 28: threadify.v1.JobStepSaveRequest.RefsEntry
-	(*structpb.Struct)(nil),                // 29: google.protobuf.Struct
-	(*structpb.Value)(nil),                 // 30: google.protobuf.Value
+	(*AttachRulebookRequest)(nil),          // 10: threadify.v1.AttachRulebookRequest
+	(*CloseThreadRequest)(nil),             // 11: threadify.v1.CloseThreadRequest
+	(*InvitePartyRequest)(nil),             // 12: threadify.v1.InvitePartyRequest
+	(*JoinThreadRequest)(nil),              // 13: threadify.v1.JoinThreadRequest
+	(*SubscribeRequest)(nil),               // 14: threadify.v1.SubscribeRequest
+	(*AcknowledgeNotificationRequest)(nil), // 15: threadify.v1.AcknowledgeNotificationRequest
+	(*AppJobSpec)(nil),                     // 16: threadify.v1.AppJobSpec
+	(*RegisterJobsRequest)(nil),            // 17: threadify.v1.RegisterJobsRequest
+	(*JobLeaseRequest)(nil),                // 18: threadify.v1.JobLeaseRequest
+	(*JobStepRequest)(nil),                 // 19: threadify.v1.JobStepRequest
+	(*JobStepSaveRequest)(nil),             // 20: threadify.v1.JobStepSaveRequest
+	(*JobCompleteRequest)(nil),             // 21: threadify.v1.JobCompleteRequest
+	(*JobFailRequest)(nil),                 // 22: threadify.v1.JobFailRequest
+	(*JobReleaseRequest)(nil),              // 23: threadify.v1.JobReleaseRequest
+	nil,                                    // 24: threadify.v1.StartThreadRequest.RefsEntry
+	nil,                                    // 25: threadify.v1.ThreadOptions.RefsEntry
+	nil,                                    // 26: threadify.v1.RecordThreadEventRequest.ContextEntry
+	nil,                                    // 27: threadify.v1.RecordThreadEventRequest.RefsEntry
+	nil,                                    // 28: threadify.v1.AddRefsRequest.RefsEntry
+	nil,                                    // 29: threadify.v1.JobStepSaveRequest.RefsEntry
+	(*structpb.Struct)(nil),                // 30: google.protobuf.Struct
+	(*structpb.Value)(nil),                 // 31: google.protobuf.Value
 }
 var file_threadify_v1_sdk_proto_depIdxs = []int32{
-	29, // 0: threadify.v1.OperationResponse.data:type_name -> google.protobuf.Struct
-	23, // 1: threadify.v1.StartThreadRequest.refs:type_name -> threadify.v1.StartThreadRequest.RefsEntry
-	24, // 2: threadify.v1.ThreadOptions.refs:type_name -> threadify.v1.ThreadOptions.RefsEntry
-	29, // 3: threadify.v1.SubStep.payload:type_name -> google.protobuf.Struct
+	30, // 0: threadify.v1.OperationResponse.data:type_name -> google.protobuf.Struct
+	24, // 1: threadify.v1.StartThreadRequest.refs:type_name -> threadify.v1.StartThreadRequest.RefsEntry
+	25, // 2: threadify.v1.ThreadOptions.refs:type_name -> threadify.v1.ThreadOptions.RefsEntry
+	30, // 3: threadify.v1.SubStep.payload:type_name -> google.protobuf.Struct
 	5,  // 4: threadify.v1.RecordThreadEventRequest.thread:type_name -> threadify.v1.ThreadOptions
-	25, // 5: threadify.v1.RecordThreadEventRequest.context:type_name -> threadify.v1.RecordThreadEventRequest.ContextEntry
-	26, // 6: threadify.v1.RecordThreadEventRequest.refs:type_name -> threadify.v1.RecordThreadEventRequest.RefsEntry
-	29, // 7: threadify.v1.RecordThreadEventRequest.threadify_metadata:type_name -> google.protobuf.Struct
+	26, // 5: threadify.v1.RecordThreadEventRequest.context:type_name -> threadify.v1.RecordThreadEventRequest.ContextEntry
+	27, // 6: threadify.v1.RecordThreadEventRequest.refs:type_name -> threadify.v1.RecordThreadEventRequest.RefsEntry
+	30, // 7: threadify.v1.RecordThreadEventRequest.threadify_metadata:type_name -> google.protobuf.Struct
 	6,  // 8: threadify.v1.RecordThreadEventRequest.sub_steps:type_name -> threadify.v1.SubStep
-	29, // 9: threadify.v1.WaitRequest.context:type_name -> google.protobuf.Struct
-	27, // 10: threadify.v1.AddRefsRequest.refs:type_name -> threadify.v1.AddRefsRequest.RefsEntry
-	29, // 11: threadify.v1.AppJobSpec.input_schema:type_name -> google.protobuf.Struct
-	15, // 12: threadify.v1.RegisterJobsRequest.jobs:type_name -> threadify.v1.AppJobSpec
-	30, // 13: threadify.v1.JobStepSaveRequest.result:type_name -> google.protobuf.Value
-	29, // 14: threadify.v1.JobStepSaveRequest.context:type_name -> google.protobuf.Struct
-	28, // 15: threadify.v1.JobStepSaveRequest.refs:type_name -> threadify.v1.JobStepSaveRequest.RefsEntry
-	30, // 16: threadify.v1.JobCompleteRequest.result:type_name -> google.protobuf.Value
+	30, // 9: threadify.v1.WaitRequest.context:type_name -> google.protobuf.Struct
+	28, // 10: threadify.v1.AddRefsRequest.refs:type_name -> threadify.v1.AddRefsRequest.RefsEntry
+	30, // 11: threadify.v1.AppJobSpec.input_schema:type_name -> google.protobuf.Struct
+	16, // 12: threadify.v1.RegisterJobsRequest.jobs:type_name -> threadify.v1.AppJobSpec
+	31, // 13: threadify.v1.JobStepSaveRequest.result:type_name -> google.protobuf.Value
+	30, // 14: threadify.v1.JobStepSaveRequest.context:type_name -> google.protobuf.Struct
+	29, // 15: threadify.v1.JobStepSaveRequest.refs:type_name -> threadify.v1.JobStepSaveRequest.RefsEntry
+	31, // 16: threadify.v1.JobCompleteRequest.result:type_name -> google.protobuf.Value
 	2,  // 17: threadify.v1.ThreadifyService.Connect:input_type -> threadify.v1.ConnectRequest
 	1,  // 18: threadify.v1.ThreadifyService.CloseConnection:input_type -> threadify.v1.EmptyRequest
 	1,  // 19: threadify.v1.ThreadifyService.Heartbeat:input_type -> threadify.v1.EmptyRequest
@@ -2166,45 +2242,47 @@ var file_threadify_v1_sdk_proto_depIdxs = []int32{
 	8,  // 23: threadify.v1.ThreadifyService.Can:input_type -> threadify.v1.WaitRequest
 	8,  // 24: threadify.v1.ThreadifyService.WaitFor:input_type -> threadify.v1.WaitRequest
 	9,  // 25: threadify.v1.ThreadifyService.AddRefs:input_type -> threadify.v1.AddRefsRequest
-	10, // 26: threadify.v1.ThreadifyService.CloseThread:input_type -> threadify.v1.CloseThreadRequest
-	11, // 27: threadify.v1.ThreadifyService.InviteParty:input_type -> threadify.v1.InvitePartyRequest
-	12, // 28: threadify.v1.ThreadifyService.JoinThread:input_type -> threadify.v1.JoinThreadRequest
-	13, // 29: threadify.v1.ThreadifyService.Subscribe:input_type -> threadify.v1.SubscribeRequest
-	13, // 30: threadify.v1.ThreadifyService.Unsubscribe:input_type -> threadify.v1.SubscribeRequest
-	14, // 31: threadify.v1.ThreadifyService.AcknowledgeNotification:input_type -> threadify.v1.AcknowledgeNotificationRequest
-	16, // 32: threadify.v1.ThreadifyService.RegisterJobs:input_type -> threadify.v1.RegisterJobsRequest
-	17, // 33: threadify.v1.ThreadifyService.JobHeartbeat:input_type -> threadify.v1.JobLeaseRequest
-	18, // 34: threadify.v1.ThreadifyService.JobStepLoad:input_type -> threadify.v1.JobStepRequest
-	19, // 35: threadify.v1.ThreadifyService.JobStepSave:input_type -> threadify.v1.JobStepSaveRequest
-	20, // 36: threadify.v1.ThreadifyService.JobComplete:input_type -> threadify.v1.JobCompleteRequest
-	21, // 37: threadify.v1.ThreadifyService.JobFail:input_type -> threadify.v1.JobFailRequest
-	22, // 38: threadify.v1.ThreadifyService.JobRelease:input_type -> threadify.v1.JobReleaseRequest
-	1,  // 39: threadify.v1.ThreadifyService.Watch:input_type -> threadify.v1.EmptyRequest
-	0,  // 40: threadify.v1.ThreadifyService.Connect:output_type -> threadify.v1.OperationResponse
-	0,  // 41: threadify.v1.ThreadifyService.CloseConnection:output_type -> threadify.v1.OperationResponse
-	0,  // 42: threadify.v1.ThreadifyService.Heartbeat:output_type -> threadify.v1.OperationResponse
-	0,  // 43: threadify.v1.ThreadifyService.RenewBrowserToken:output_type -> threadify.v1.OperationResponse
-	0,  // 44: threadify.v1.ThreadifyService.StartThread:output_type -> threadify.v1.OperationResponse
-	0,  // 45: threadify.v1.ThreadifyService.RecordThreadEvent:output_type -> threadify.v1.OperationResponse
-	0,  // 46: threadify.v1.ThreadifyService.Can:output_type -> threadify.v1.OperationResponse
-	0,  // 47: threadify.v1.ThreadifyService.WaitFor:output_type -> threadify.v1.OperationResponse
-	0,  // 48: threadify.v1.ThreadifyService.AddRefs:output_type -> threadify.v1.OperationResponse
-	0,  // 49: threadify.v1.ThreadifyService.CloseThread:output_type -> threadify.v1.OperationResponse
-	0,  // 50: threadify.v1.ThreadifyService.InviteParty:output_type -> threadify.v1.OperationResponse
-	0,  // 51: threadify.v1.ThreadifyService.JoinThread:output_type -> threadify.v1.OperationResponse
-	0,  // 52: threadify.v1.ThreadifyService.Subscribe:output_type -> threadify.v1.OperationResponse
-	0,  // 53: threadify.v1.ThreadifyService.Unsubscribe:output_type -> threadify.v1.OperationResponse
-	0,  // 54: threadify.v1.ThreadifyService.AcknowledgeNotification:output_type -> threadify.v1.OperationResponse
-	0,  // 55: threadify.v1.ThreadifyService.RegisterJobs:output_type -> threadify.v1.OperationResponse
-	0,  // 56: threadify.v1.ThreadifyService.JobHeartbeat:output_type -> threadify.v1.OperationResponse
-	0,  // 57: threadify.v1.ThreadifyService.JobStepLoad:output_type -> threadify.v1.OperationResponse
-	0,  // 58: threadify.v1.ThreadifyService.JobStepSave:output_type -> threadify.v1.OperationResponse
-	0,  // 59: threadify.v1.ThreadifyService.JobComplete:output_type -> threadify.v1.OperationResponse
-	0,  // 60: threadify.v1.ThreadifyService.JobFail:output_type -> threadify.v1.OperationResponse
-	0,  // 61: threadify.v1.ThreadifyService.JobRelease:output_type -> threadify.v1.OperationResponse
-	0,  // 62: threadify.v1.ThreadifyService.Watch:output_type -> threadify.v1.OperationResponse
-	40, // [40:63] is the sub-list for method output_type
-	17, // [17:40] is the sub-list for method input_type
+	10, // 26: threadify.v1.ThreadifyService.AttachRulebook:input_type -> threadify.v1.AttachRulebookRequest
+	11, // 27: threadify.v1.ThreadifyService.CloseThread:input_type -> threadify.v1.CloseThreadRequest
+	12, // 28: threadify.v1.ThreadifyService.InviteParty:input_type -> threadify.v1.InvitePartyRequest
+	13, // 29: threadify.v1.ThreadifyService.JoinThread:input_type -> threadify.v1.JoinThreadRequest
+	14, // 30: threadify.v1.ThreadifyService.Subscribe:input_type -> threadify.v1.SubscribeRequest
+	14, // 31: threadify.v1.ThreadifyService.Unsubscribe:input_type -> threadify.v1.SubscribeRequest
+	15, // 32: threadify.v1.ThreadifyService.AcknowledgeNotification:input_type -> threadify.v1.AcknowledgeNotificationRequest
+	17, // 33: threadify.v1.ThreadifyService.RegisterJobs:input_type -> threadify.v1.RegisterJobsRequest
+	18, // 34: threadify.v1.ThreadifyService.JobHeartbeat:input_type -> threadify.v1.JobLeaseRequest
+	19, // 35: threadify.v1.ThreadifyService.JobStepLoad:input_type -> threadify.v1.JobStepRequest
+	20, // 36: threadify.v1.ThreadifyService.JobStepSave:input_type -> threadify.v1.JobStepSaveRequest
+	21, // 37: threadify.v1.ThreadifyService.JobComplete:input_type -> threadify.v1.JobCompleteRequest
+	22, // 38: threadify.v1.ThreadifyService.JobFail:input_type -> threadify.v1.JobFailRequest
+	23, // 39: threadify.v1.ThreadifyService.JobRelease:input_type -> threadify.v1.JobReleaseRequest
+	1,  // 40: threadify.v1.ThreadifyService.Watch:input_type -> threadify.v1.EmptyRequest
+	0,  // 41: threadify.v1.ThreadifyService.Connect:output_type -> threadify.v1.OperationResponse
+	0,  // 42: threadify.v1.ThreadifyService.CloseConnection:output_type -> threadify.v1.OperationResponse
+	0,  // 43: threadify.v1.ThreadifyService.Heartbeat:output_type -> threadify.v1.OperationResponse
+	0,  // 44: threadify.v1.ThreadifyService.RenewBrowserToken:output_type -> threadify.v1.OperationResponse
+	0,  // 45: threadify.v1.ThreadifyService.StartThread:output_type -> threadify.v1.OperationResponse
+	0,  // 46: threadify.v1.ThreadifyService.RecordThreadEvent:output_type -> threadify.v1.OperationResponse
+	0,  // 47: threadify.v1.ThreadifyService.Can:output_type -> threadify.v1.OperationResponse
+	0,  // 48: threadify.v1.ThreadifyService.WaitFor:output_type -> threadify.v1.OperationResponse
+	0,  // 49: threadify.v1.ThreadifyService.AddRefs:output_type -> threadify.v1.OperationResponse
+	0,  // 50: threadify.v1.ThreadifyService.AttachRulebook:output_type -> threadify.v1.OperationResponse
+	0,  // 51: threadify.v1.ThreadifyService.CloseThread:output_type -> threadify.v1.OperationResponse
+	0,  // 52: threadify.v1.ThreadifyService.InviteParty:output_type -> threadify.v1.OperationResponse
+	0,  // 53: threadify.v1.ThreadifyService.JoinThread:output_type -> threadify.v1.OperationResponse
+	0,  // 54: threadify.v1.ThreadifyService.Subscribe:output_type -> threadify.v1.OperationResponse
+	0,  // 55: threadify.v1.ThreadifyService.Unsubscribe:output_type -> threadify.v1.OperationResponse
+	0,  // 56: threadify.v1.ThreadifyService.AcknowledgeNotification:output_type -> threadify.v1.OperationResponse
+	0,  // 57: threadify.v1.ThreadifyService.RegisterJobs:output_type -> threadify.v1.OperationResponse
+	0,  // 58: threadify.v1.ThreadifyService.JobHeartbeat:output_type -> threadify.v1.OperationResponse
+	0,  // 59: threadify.v1.ThreadifyService.JobStepLoad:output_type -> threadify.v1.OperationResponse
+	0,  // 60: threadify.v1.ThreadifyService.JobStepSave:output_type -> threadify.v1.OperationResponse
+	0,  // 61: threadify.v1.ThreadifyService.JobComplete:output_type -> threadify.v1.OperationResponse
+	0,  // 62: threadify.v1.ThreadifyService.JobFail:output_type -> threadify.v1.OperationResponse
+	0,  // 63: threadify.v1.ThreadifyService.JobRelease:output_type -> threadify.v1.OperationResponse
+	0,  // 64: threadify.v1.ThreadifyService.Watch:output_type -> threadify.v1.OperationResponse
+	41, // [41:65] is the sub-list for method output_type
+	17, // [17:41] is the sub-list for method input_type
 	17, // [17:17] is the sub-list for extension type_name
 	17, // [17:17] is the sub-list for extension extendee
 	0,  // [0:17] is the sub-list for field type_name
@@ -2215,14 +2293,14 @@ func file_threadify_v1_sdk_proto_init() {
 	if File_threadify_v1_sdk_proto != nil {
 		return
 	}
-	file_threadify_v1_sdk_proto_msgTypes[21].OneofWrappers = []any{}
+	file_threadify_v1_sdk_proto_msgTypes[22].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_threadify_v1_sdk_proto_rawDesc), len(file_threadify_v1_sdk_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   29,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
