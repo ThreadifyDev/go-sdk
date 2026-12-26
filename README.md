@@ -120,6 +120,23 @@ process needs a new key. Keys are trimmed, non-empty UTF-8 strings limited to
 
 `Start` creates an unkeyed thread; prefer `Thread` for keyed threads.
 
+### Minting Browser Capability Tokens
+
+To let `@threadify/sdk/browser` connect without exposing your service API key,
+mint a short-lived capability grant from your backend via `conn.CreateBrowserToken`,
+`thread.CreateBrowserToken`, or stateless `threadify.CreateBrowserToken`:
+
+```go
+grant, err := conn.CreateBrowserToken(ctx, threadify.BrowserTokenOptions{
+    Origin:     "https://app.example.com",
+    ThreadKeys: []string{"session:SESSION-123"},
+    Actions:    []string{"startThread", "recordThreadEvent", "can", "waitFor"},
+    TTLSeconds: 300,
+})
+// Or bound to an open thread: thread.CreateBrowserToken(ctx, opts)
+// Or stateless without gRPC: threadify.CreateBrowserToken(ctx, engineURL, apiKey, opts)
+```
+
 ### 3. Join an Existing Thread
 
 Use an **invitation token** (standard across teams and external parties) or join
@@ -172,10 +189,16 @@ err := conn.Step("order:ORD-123", "ship").Run(ctx, func(sc *threadify.StepContex
         return nil
     }
     sc.AddContext(map[string]any{"trackingNumber": shipment.TrackingNumber})
+    sc.AddPrivateContext(map[string]any{"customerEmail": order.Email}) // vaulted as $tok:v1: before storage
     sc.Success("Order shipped")
     return nil
 })
 ```
+
+Use `sc.AddPrivateContext(data)` (or `sc.AddContext(data, true)`, and
+`CheckpointOptions{PrivateKeys: []string{...}}` on triggered-step checkpoints)
+to vault sensitive context values as stateless PQ SIV `$tok:v1:` tokens before
+storage.
 
 `StepContext` embeds `context.Context`. Pass it to existing Go functions.
 The SDK starts timing on entry. It sends one report after the callback exits,
