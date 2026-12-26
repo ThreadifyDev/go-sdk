@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.10.0...v0.11.0) (2026-12-26)
+
+### Added
+
+* Added mid-flight `ThreadInstance.AttachRulebook(ctx, rulebook, opts)` and `AttachedRulebooks` (with regenerated gRPC `AttachRulebook` bindings) so active threads can attach additional published rulebooks dynamically.
+* Added `CreateBrowserToken` helpers (`Connection.CreateBrowserToken`, `ThreadInstance.CreateBrowserToken`, and stateless `threadify.CreateBrowserToken`) for minting short-lived browser capability grants.
+* Added private step context support (`StepContext.AddPrivateContext`, `AddContext(data, true)`, and `CheckpointOptions.PrivateKeys`) to vault sensitive values before storage.
+
 ## [0.10.0](https://github.com/ThreadifyDev/go-sdk/compare/v0.9.0...v0.10.0) (2026-12-19)
 
 ### Added
